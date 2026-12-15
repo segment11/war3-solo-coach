@@ -1,0 +1,87 @@
+map_name: Hammerfall
+# KK Platform 1.27 1v1 layout: NW/SE spawns, contested center red/orange cluster, natural goldmines & goblin shops.
+camps:
+  - camp_id: own_main_green_kobolds
+    tier: green
+    quadrant: own_main
+    x: 0.18
+    y: 0.26
+    radius: 0.045
+  - camp_id: own_main_green_shop
+    tier: green
+    quadrant: own_main
+    x: 0.32
+    y: 0.14
+    radius: 0.045
+  - camp_id: natural_west_goldmine_orange
+    tier: orange
+    quadrant: natural
+    x: 0.16
+    y: 0.46
+    radius: 0.050
+  - camp_id: natural_north_goldmine_orange
+    tier: orange
+    quadrant: natural
+    x: 0.54
+    y: 0.16
+    radius: 0.050
+  - camp_id: center_contested_west_red
+    tier: red
+    quadrant: center
+    x: 0.36
+    y: 0.44
+    radius: 0.055
+  - camp_id: center_contested_east_red
+    tier: red
+    quadrant: center
+    x: 0.64
+    y: 0.56
+    radius: 0.055
+  - camp_id: center_contested_north_orange
+    tier: orange
+    quadrant: center
+    x: 0.52
+    y: 0.34
+    radius: 0.050
+  - camp_id: center_contested_south_orange
+    tier: orange
+    quadrant: center
+    x: 0.48
+    y: 0.66
+    radius: 0.050
+  - camp_id: center_ne_red_ogres
+    tier: red
+    quadrant: center
+    x: 0.82
+    y: 0.14
+    radius: 0.055
+  - camp_id: center_sw_red_ogres
+    tier: red
+    quadrant: center
+    x: 0.18
+    y: 0.86
+    radius: 0.055
+  - camp_id: enemy_south_goldmine_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.46
+    y: 0.84
+    radius: 0.050
+  - camp_id: enemy_east_goldmine_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.84
+    y: 0.54
+    radius: 0.050
+  - camp_id: enemy_main_green_shop
+    tier: green
+    quadrant: enemy_half
+    x: 0.68
+    y: 0.86
+    radius: 0.045
+  - camp_id: enemy_main_green_kobolds
+    tier: green
+    quadrant: enemy_half
+    x: 0.82
+    y: 0.74
+    radius: 0.045

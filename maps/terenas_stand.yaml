@@ -1,0 +1,87 @@
+map_name: TerenasStandLV
+# KK Platform 1.27 1v1 layout: SW/NE spawns, central market/mercenary + red camps, green/orange naturals & shops.
+camps:
+  - camp_id: own_main_sw_green_gnolls
+    tier: green
+    quadrant: own_main
+    x: 0.15
+    y: 0.72
+    radius: 0.045
+  - camp_id: own_main_sw_green_shop
+    tier: green
+    quadrant: own_main
+    x: 0.28
+    y: 0.88
+    radius: 0.045
+  - camp_id: natural_west_goldmine_orange
+    tier: orange
+    quadrant: natural
+    x: 0.12
+    y: 0.50
+    radius: 0.050
+  - camp_id: natural_south_merc_orange
+    tier: orange
+    quadrant: natural
+    x: 0.46
+    y: 0.84
+    radius: 0.050
+  - camp_id: natural_sw_lab_orange
+    tier: orange
+    quadrant: natural
+    x: 0.33
+    y: 0.64
+    radius: 0.050
+  - camp_id: center_market_red
+    tier: red
+    quadrant: center
+    x: 0.50
+    y: 0.50
+    radius: 0.055
+  - camp_id: center_nw_red_ogres
+    tier: red
+    quadrant: center
+    x: 0.22
+    y: 0.22
+    radius: 0.055
+  - camp_id: center_se_red_ogres
+    tier: red
+    quadrant: center
+    x: 0.78
+    y: 0.78
+    radius: 0.055
+  - camp_id: center_nw_expo_red
+    tier: red
+    quadrant: center
+    x: 0.36
+    y: 0.14
+    radius: 0.055
+  - camp_id: center_se_expo_orange
+    tier: orange
+    quadrant: center
+    x: 0.64
+    y: 0.86
+    radius: 0.050
+  - camp_id: enemy_ne_lab_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.67
+    y: 0.36
+    radius: 0.050
+  - camp_id: enemy_east_goldmine_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.88
+    y: 0.50
+    radius: 0.050
+  - camp_id: enemy_main_ne_green_shop
+    tier: green
+    quadrant: enemy_half
+    x: 0.72
+    y: 0.12
+    radius: 0.045
+  - camp_id: enemy_main_ne_green_gnolls
+    tier: green
+    quadrant: enemy_half
+    x: 0.85
+    y: 0.28
+    radius: 0.045

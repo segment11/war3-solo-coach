@@ -12,6 +12,7 @@ from war3_solo_coach.capture.base import FrameSource, load_hud_profile
 from war3_solo_coach.capture.replay import ImageDirFrameSource, VideoFrameSource
 from war3_solo_coach.capture.screen import WindowsScreenFrameSource
 from war3_solo_coach.config import AppConfig, load_config, resolve_resource_path
+from war3_solo_coach.perception.map_detector import extract_map_profile_from_image
 from war3_solo_coach.replays.miner import PLAYABLE_RACES, ReplayCorpusMiner
 from war3_solo_coach.replays.parser import ParsedReplay, parse_w3g
 from war3_solo_coach.replays.report import export_draft_playbook, render_markdown_report
@@ -49,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--map",
         type=Path,
         default=None,
-        help="Optional map creep camp profile YAML (e.g. maps/last_refuge.yaml).",
+        help="Optional pinned map creep camp profile YAML (omit for automatic per-match map detection).",
     )
     run_p.add_argument(
         "--no-vlm",
@@ -91,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--map",
         type=Path,
         default=None,
-        help="Optional map creep camp profile YAML.",
+        help="Optional pinned map creep camp profile YAML (omit for automatic map detection).",
     )
     replay_p.add_argument(
         "--no-vlm",
@@ -147,6 +148,48 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("calibration_preview.png"),
         help="Output PNG path (default: calibration_preview.png).",
+    )
+
+    # ------------------------------------------------------------------
+    # map-from-image: Pixel-exact map creep camp YAML extractor
+    # ------------------------------------------------------------------
+    map_img_p = subparsers.add_parser(
+        "map-from-image",
+        help="Extract a pixel-exact map creep camp YAML profile from a Warcraft III screenshot.",
+    )
+    map_img_p.add_argument(
+        "image_path",
+        type=Path,
+        help="Input Warcraft III screenshot path.",
+    )
+    map_img_p.add_argument(
+        "--name",
+        required=True,
+        help="Map name to store in map_name (e.g. Amazonia).",
+    )
+    map_img_p.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="Output map profile YAML path (e.g. maps/amazonia.yaml).",
+    )
+    map_img_p.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Optional YAML configuration file (used for default HUD profile).",
+    )
+    map_img_p.add_argument(
+        "--profile",
+        type=Path,
+        default=None,
+        help="HUD profile YAML path (overrides config.profile; default: profiles/classic_16x9.yaml).",
+    )
+    map_img_p.add_argument(
+        "--preview",
+        type=Path,
+        default=None,
+        help="Optional output PNG path showing detected creep camp circles on the minimap.",
     )
 
     # ------------------------------------------------------------------
@@ -430,6 +473,55 @@ def _cmd_calibrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_map_from_image(args: argparse.Namespace) -> int:
+    image_path: Path = args.image_path
+    if not image_path.is_file():
+        print(f"Error: screenshot file not found: {image_path}", file=sys.stderr)
+        return 1
+
+    cfg: AppConfig | None = None
+    base_dir: Path | None = None
+    if args.config is not None:
+        loaded = _load_app_config(args.config)
+        if loaded is None:
+            return 1
+        cfg, base_dir = loaded
+
+    if args.profile is not None:
+        profile_path = resolve_resource_path(args.profile, base_dir=base_dir)
+    elif cfg is not None:
+        profile_path = resolve_resource_path(cfg.profile, base_dir=base_dir)
+    else:
+        profile_path = resolve_resource_path("profiles/classic_16x9.yaml")
+
+    if not profile_path.is_file():
+        print(f"Error: HUD profile not found: {profile_path}", file=sys.stderr)
+        return 1
+
+    try:
+        profile = extract_map_profile_from_image(
+            image_path,
+            profile_path,
+            map_name=args.name,
+            out_yaml=args.output,
+            preview_path=args.preview,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: failed to extract map profile: {exc}", file=sys.stderr)
+        return 1
+
+    green_count = sum(1 for c in profile.camps if c.tier == "green")
+    orange_count = sum(1 for c in profile.camps if c.tier == "orange")
+    red_count = sum(1 for c in profile.camps if c.tier == "red")
+    print(
+        f"Extracted map profile '{profile.map_name}' ({len(profile.camps)} camps: "
+        f"green={green_count}, orange={orange_count}, red={red_count}) -> {args.output}"
+    )
+    if args.preview is not None:
+        print(f"Preview image saved: {args.preview}")
+    return 0
+
+
 async def _warm_tts_cache(tts: TTSBackend, phrases: list[tuple[str, str]]) -> int:
     try:
         return await tts.pre_cache(phrases)
@@ -543,6 +635,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_replay(args)
     if args.command == "calibrate":
         return _cmd_calibrate(args)
+    if args.command == "map-from-image":
+        return _cmd_map_from_image(args)
     if args.command == "cache-voices":
         return _cmd_cache_voices(args)
     if args.command == "analyze-replays":

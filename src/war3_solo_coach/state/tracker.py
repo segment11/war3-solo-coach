@@ -107,6 +107,10 @@ class MatchTracker:
     def _copy_camps(self) -> dict[str, CreepCampState]:
         return {camp_id: camp.model_copy() for camp_id, camp in self.camps.items()}
 
+    def set_map_profile(self, map_profile: MapCreepProfile | None) -> None:
+        self.map_profile = map_profile
+        self.camps = self._seed_camps()
+
     def set_opponent_posture(self, posture: OpponentPosture) -> None:
         self.opponent_posture = OpponentPosture(posture)
 

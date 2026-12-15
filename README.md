@@ -96,6 +96,14 @@ By default this uses `edge-tts` neural voices (`en-US-AriaNeural` / `zh-CN-Xiaox
 ## 5. Running Live & Offline Replay Mode
 
 ### Live Coaching
+By default, `--map` is **optional**: omitting it enables **automatic per-match map detection** across all 11 KK Platform 1.27 1v1 maps in `maps/` (`Amazonia`, `AutumnLeaves`, `ConcealedHill`, `EchoIsles`, `Hammerfall`, `LastRefuge`, `NorthernIsles`, `TerenasStandLV`, `Tidehunters`, `TurtleRock`, `TwistedMeadows`). When a new ladder match starts (or after `F9` reset), the coach identifies the map automatically from early-game minimap creep camp dots and logs it to SQLite.
+
+```powershell
+uv run war3-solo-coach run --config config.yaml
+```
+
+To pin a specific map profile instead of auto-detecting:
+
 ```powershell
 uv run war3-solo-coach run --config config.yaml --map maps/last_refuge.yaml
 ```
@@ -103,7 +111,14 @@ uv run war3-solo-coach run --config config.yaml --map maps/last_refuge.yaml
 For 100% offline local reflex coaching (no VLM network calls):
 
 ```powershell
-uv run war3-solo-coach run --config config.yaml --map maps/last_refuge.yaml --no-vlm
+uv run war3-solo-coach run --config config.yaml --no-vlm
+```
+
+### Generate a Pixel-Exact Map Profile From a Screenshot
+Add or fine-tune any custom/ladder map directly from a Warcraft III opening screenshot (extracting exact green/orange/red minimap camp coordinates and an optional verification preview):
+
+```powershell
+uv run war3-solo-coach map-from-image screenshot.png --name CustomMap --output maps/custom_map.yaml --profile profiles/classic_16x9.yaml --preview custom_map_preview.png
 ```
 
 ### Offline Replay Tuning (Video or Screenshot Directory)
@@ -169,7 +184,7 @@ war3-solo-coach/
 │   └── war3-solo-coach.md       # Patch 2.0.3+ empirical 1v1 coaching knowledge base
 ├── playbooks/                   # Race timing checkpoints & posture rules (NE, UD)
 ├── profiles/                    # Normalized HUD ROI profiles (Classic 16:9/4:3, Reforged 16:9)
-├── maps/                        # Creep camp coordinates & route metadata (LR, EI)
+├── maps/                        # 11 KK Platform 1.27 1v1 map creep camp profiles (auto-detected)
 ├── reports/                     # Empirical replay corpus reports (NE, UD)
 ├── docs/
 │   ├── contracts/               # Quick-Response double-tap contract (a/s/d/5/6/7)
@@ -179,9 +194,9 @@ war3-solo-coach/
 │   └── pyinstaller_entry.py     # Frozen CLI entrypoint
 ├── src/war3_solo_coach/
 │   ├── app.py                   # Async CoachApp orchestrator
-│   ├── cli.py                   # CLI (run, replay, calibrate, cache-voices, analyze-replays)
+│   ├── cli.py                   # CLI (run, replay, calibrate, map-from-image, cache-voices, analyze-replays)
 │   ├── capture/                 # Windows DPI-aware screen capture + offline replay sources
-│   ├── perception/              # Tier 1 CV (digits, HUD, minimap, activity, pause, smoother)
+│   ├── perception/              # Tier 1 CV (digits, HUD, minimap, map_detector, activity, pause, smoother)
 │   ├── state/                   # Models, SQLite WAL session store, MatchTracker, playbooks
 │   ├── brain/                   # Tier 1 ReflexEngine + Tier 2 VLM StrategistClient
 │   ├── voice/                   # Quick-Response, priority SpeechQueue, TTS, PTT/STT, hotkeys

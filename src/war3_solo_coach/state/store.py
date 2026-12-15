@@ -109,6 +109,17 @@ class SessionStore:
             raise RuntimeError("Failed to create session row")
         return int(cursor.lastrowid)
 
+    def update_session_map(self, session_id: int, map_name: str) -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                UPDATE sessions
+                SET map_name = ?
+                WHERE id = ?
+                """,
+                (map_name, session_id),
+            )
+
     def finish_session(
         self,
         session_id: int,

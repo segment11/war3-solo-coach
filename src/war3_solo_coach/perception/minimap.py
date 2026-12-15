@@ -47,6 +47,9 @@ class MinimapWatcher:
         self._prev_v = None
         self._prev_had_camera = False
 
+    def set_map_profile(self, map_profile: MapCreepProfile | None) -> None:
+        self.map_profile = map_profile
+
     def quadrant_for(self, nx: float, ny: float) -> MinimapQuadrant:
         own_corner, opp_corner = _CORNER_COORDS[self.own_base_quadrant]
         d_own = math.hypot(nx - own_corner[0], ny - own_corner[1])

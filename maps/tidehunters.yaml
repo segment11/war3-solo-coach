@@ -1,0 +1,87 @@
+map_name: Tidehunters
+# KK Platform 1.27 1v1 layout: SW/NE coastal spawns, NW/SE island & shoreline red camps, central tavern & orange expansions.
+camps:
+  - camp_id: own_main_sw_green_murlocs
+    tier: green
+    quadrant: own_main
+    x: 0.12
+    y: 0.76
+    radius: 0.045
+  - camp_id: own_main_sw_green_shop
+    tier: green
+    quadrant: own_main
+    x: 0.30
+    y: 0.82
+    radius: 0.045
+  - camp_id: natural_west_coast_orange
+    tier: orange
+    quadrant: natural
+    x: 0.18
+    y: 0.54
+    radius: 0.050
+  - camp_id: natural_south_coast_orange
+    tier: orange
+    quadrant: natural
+    x: 0.54
+    y: 0.88
+    radius: 0.050
+  - camp_id: natural_sw_mid_orange
+    tier: orange
+    quadrant: natural
+    x: 0.38
+    y: 0.66
+    radius: 0.050
+  - camp_id: center_nw_island_red
+    tier: red
+    quadrant: center
+    x: 0.14
+    y: 0.16
+    radius: 0.055
+  - camp_id: center_nw_shore_red
+    tier: red
+    quadrant: center
+    x: 0.32
+    y: 0.28
+    radius: 0.055
+  - camp_id: center_tavern_orange
+    tier: orange
+    quadrant: center
+    x: 0.48
+    y: 0.46
+    radius: 0.050
+  - camp_id: center_se_shore_red
+    tier: red
+    quadrant: center
+    x: 0.68
+    y: 0.72
+    radius: 0.055
+  - camp_id: center_se_island_red
+    tier: red
+    quadrant: center
+    x: 0.86
+    y: 0.84
+    radius: 0.055
+  - camp_id: enemy_ne_mid_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.62
+    y: 0.34
+    radius: 0.050
+  - camp_id: enemy_north_coast_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.46
+    y: 0.12
+    radius: 0.050
+  - camp_id: enemy_main_ne_green_shop
+    tier: green
+    quadrant: enemy_half
+    x: 0.70
+    y: 0.18
+    radius: 0.045
+  - camp_id: enemy_main_ne_green_murlocs
+    tier: green
+    quadrant: enemy_half
+    x: 0.88
+    y: 0.24
+    radius: 0.045

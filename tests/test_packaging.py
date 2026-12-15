@@ -171,6 +171,7 @@ def test_readme_documents_cli_subcommands_and_quick_response_keys() -> None:
         "run",
         "replay",
         "calibrate",
+        "map-from-image",
         "cache-voices",
         "analyze-replays",
     ):

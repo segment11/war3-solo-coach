@@ -132,6 +132,7 @@ class AppConfig(BaseModel):
     log_dir: str = "logs"
     db_path: str = "data/coach.db"
     knowledge_path: str = "knowledge/war3-solo-coach.md"
+    maps_dir: str = "maps"
     map_profile: str | None = None
     capture: CaptureConfig = Field(default_factory=CaptureConfig)
     vlm: VLMConfig = Field(default_factory=VLMConfig)

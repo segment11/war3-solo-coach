@@ -31,6 +31,7 @@ from war3_solo_coach.capture.screen import (
 from war3_solo_coach.config import AppConfig, resolve_resource_path
 from war3_solo_coach.perception.activity import ActivityClassifier
 from war3_solo_coach.perception.hud import HUDParser
+from war3_solo_coach.perception.map_detector import MapDetector, load_map_profiles_from_dir
 from war3_solo_coach.perception.minimap import MinimapWatcher
 from war3_solo_coach.perception.pause import PauseDetector
 from war3_solo_coach.perception.smoother import StateSmoother
@@ -157,6 +158,7 @@ class CoachApp:
         quick_response: QuickResponseController | None = None,
         speech_queue: SpeechQueue | None = None,
         pause_detector: PauseDetector | None = None,
+        map_detector: MapDetector | None = None,
         enable_hotkeys: bool = False,
         enable_vlm: bool | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -180,12 +182,22 @@ class CoachApp:
             self.hud_profile = load_hud_profile(profile_path)
 
         if map_profile is not None:
-            self.map_profile: MapCreepProfile | None = map_profile
+            self._pinned_map_profile: MapCreepProfile | None = map_profile
         elif config.map_profile:
             map_path = resolve_resource_path(config.map_profile, base_dir=self.base_dir)
-            self.map_profile = load_map_profile(map_path)
+            self._pinned_map_profile = load_map_profile(map_path)
         else:
-            self.map_profile = None
+            self._pinned_map_profile = None
+
+        self.map_profile: MapCreepProfile | None = self._pinned_map_profile
+
+        if map_detector is not None:
+            self.map_detector: MapDetector | None = map_detector
+        elif self._pinned_map_profile is None:
+            maps_dir = resolve_resource_path(config.maps_dir, base_dir=self.base_dir)
+            self.map_detector = MapDetector(load_map_profiles_from_dir(maps_dir))
+        else:
+            self.map_detector = None
 
         if playbook is not None:
             self.playbook = playbook
@@ -448,6 +460,12 @@ class CoachApp:
         self.pause_detector.reset()
         self.smoother.reset()
         self.hotkey_bridge.reset()
+        if self._pinned_map_profile is None:
+            if self.map_detector is not None:
+                self.map_detector.reset()
+            self.map_profile = None
+            self.minimap_watcher.set_map_profile(None)
+            self.tracker.set_map_profile(None)
         if self.strategist is not None:
             self.strategist.reset()
 
@@ -810,6 +828,7 @@ class CoachApp:
                         "is_paused": False,
                         "opponent_posture": OpponentPosture.UNKNOWN,
                         "enemy_race": None,
+                        "camps": self.tracker._copy_camps(),
                     }
                 )
                 reset_alert = VoiceAlert(
@@ -1108,6 +1127,39 @@ class CoachApp:
             now_s = 0.0
             self._last_match_elapsed = 0.0
         self._last_state = state
+
+        # 3.5 Automatic per-match map detection (when no --map profile is pinned)
+        if (
+            not manual_reset
+            and self._pinned_map_profile is None
+            and self.map_profile is None
+            and self.map_detector is not None
+            and state.in_game
+            and not state.is_paused
+        ):
+            detected_map = self.map_detector.observe(minimap_crop, elapsed_seconds=now_s)
+            if detected_map is not None:
+                self.map_profile = detected_map
+                self.minimap_watcher.set_map_profile(detected_map)
+                self.tracker.set_map_profile(detected_map)
+                state = state.model_copy(update={"camps": self.tracker._copy_camps()})
+                self._last_state = state
+                logger.info("Auto-detected map: %s", detected_map.map_name)
+                if self._session_id is not None:
+                    try:
+                        self.store.update_session_map(self._session_id, detected_map.map_name)
+                        self.store.log_event(
+                            self._session_id,
+                            now_s,
+                            "map_detected",
+                            {
+                                "map_name": detected_map.map_name,
+                                "camp_count": len(detected_map.camps),
+                                "score": round(self.map_detector.last_score, 4),
+                            },
+                        )
+                    except Exception as exc:
+                        logger.warning("Failed to persist detected map to SQLite: %s", exc)
 
         # 4. Tier 1 deterministic ReflexEngine (suppressed while paused or immediately after reset)
         if not did_reset and not state.is_paused:

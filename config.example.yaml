@@ -5,7 +5,8 @@ playbook_dir: playbooks
 log_dir: logs
 db_path: data/coach.db
 knowledge_path: knowledge/war3-solo-coach.md
-# map_profile: maps/last_refuge.yaml
+maps_dir: maps
+# map_profile: maps/last_refuge.yaml   # optional: omit for automatic per-match map detection
 
 capture:
   fps: 2.0

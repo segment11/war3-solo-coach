@@ -1,0 +1,87 @@
+map_name: NorthernIsles
+# KK Platform 1.27 1v1 layout: NW/SE spawns, west/east natural goldmines, central tavern & labs, red island/corner camps.
+camps:
+  - camp_id: own_main_green_trolls
+    tier: green
+    quadrant: own_main
+    x: 0.22
+    y: 0.12
+    radius: 0.045
+  - camp_id: own_main_green_shop
+    tier: green
+    quadrant: own_main
+    x: 0.12
+    y: 0.32
+    radius: 0.045
+  - camp_id: natural_west_goldmine_orange
+    tier: orange
+    quadrant: natural
+    x: 0.18
+    y: 0.58
+    radius: 0.050
+  - camp_id: natural_north_lab_orange
+    tier: orange
+    quadrant: natural
+    x: 0.44
+    y: 0.24
+    radius: 0.050
+  - camp_id: natural_mid_west_green
+    tier: green
+    quadrant: natural
+    x: 0.33
+    y: 0.48
+    radius: 0.045
+  - camp_id: center_tavern_orange
+    tier: orange
+    quadrant: center
+    x: 0.50
+    y: 0.42
+    radius: 0.050
+  - camp_id: center_north_red_island
+    tier: red
+    quadrant: center
+    x: 0.62
+    y: 0.11
+    radius: 0.055
+  - camp_id: center_ne_red_corner
+    tier: red
+    quadrant: center
+    x: 0.88
+    y: 0.22
+    radius: 0.055
+  - camp_id: center_sw_red_corner
+    tier: red
+    quadrant: center
+    x: 0.12
+    y: 0.78
+    radius: 0.055
+  - camp_id: center_south_red_island
+    tier: red
+    quadrant: center
+    x: 0.38
+    y: 0.89
+    radius: 0.055
+  - camp_id: center_south_lab_orange
+    tier: orange
+    quadrant: center
+    x: 0.56
+    y: 0.76
+    radius: 0.050
+  - camp_id: enemy_mid_east_green
+    tier: green
+    quadrant: enemy_half
+    x: 0.67
+    y: 0.52
+    radius: 0.045
+  - camp_id: enemy_east_goldmine_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.82
+    y: 0.42
+    radius: 0.050
+  - camp_id: enemy_se_merc_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.78
+    y: 0.88
+    radius: 0.050

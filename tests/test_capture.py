@@ -146,8 +146,17 @@ def test_load_hud_profile_rejects_empty_and_non_mapping_yaml(tmp_path: Path):
 @pytest.mark.parametrize(
     "map_rel",
     [
-        "maps/last_refuge.yaml",
+        "maps/amazonia.yaml",
+        "maps/autumn_leaves.yaml",
+        "maps/concealed_hill.yaml",
         "maps/echo_isles.yaml",
+        "maps/hammerfall.yaml",
+        "maps/last_refuge.yaml",
+        "maps/northern_isles.yaml",
+        "maps/terenas_stand.yaml",
+        "maps/tidehunters.yaml",
+        "maps/turtle_rock.yaml",
+        "maps/twisted_meadows.yaml",
     ],
 )
 def test_real_map_profiles_have_valid_camps_across_tiers_and_quadrants(map_rel: str):
