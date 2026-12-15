@@ -58,7 +58,7 @@ def detect_creep_dots(
     max_area_ratio: float = _MAX_DOT_AREA_RATIO,
 ) -> list[DetectedCreepDot]:
     """Detect green, orange, and red creep camp dots on a BGR or BGRA minimap crop."""
-    if minimap_bgr.size == 0 or minimap_bgr.ndim < 3 or minimap_bgr.shape[2] < 3:
+    if minimap_bgr.size == 0 or minimap_bgr.ndim != 3 or minimap_bgr.shape[2] < 3:
         return []
 
     bgr = minimap_bgr[:, :, :3] if minimap_bgr.shape[2] > 3 else minimap_bgr
@@ -283,6 +283,12 @@ class MapDetector:
         max_elapsed_seconds: float = 45.0,
         match_tolerance: float = 0.065,
     ) -> None:
+        if not math.isfinite(min_match_score) or not (0.0 <= min_match_score <= 1.0):
+            raise ValueError(
+                f"min_match_score must be finite and within [0.0, 1.0], got {min_match_score}"
+            )
+        if not math.isfinite(min_margin) or min_margin < 0.0:
+            raise ValueError(f"min_margin must be finite and >= 0.0, got {min_margin}")
         if confirm_frames < 1:
             raise ValueError(f"confirm_frames must be >= 1, got {confirm_frames}")
         if not math.isfinite(match_tolerance) or match_tolerance <= 0.0:
@@ -303,6 +309,12 @@ class MapDetector:
         self.last_score: float = 0.0
         self._candidate_name: str | None = None
         self._candidate_streak: int = 0
+        self._observation_count: int = 0
+
+    @property
+    def observation_count(self) -> int:
+        """Number of active early-game minimap observations processed since last reset."""
+        return self._observation_count
 
     def reset(self) -> None:
         """Clear locked map profile and confirmation streak for the next match."""
@@ -310,6 +322,7 @@ class MapDetector:
         self.last_score = 0.0
         self._candidate_name = None
         self._candidate_streak = 0
+        self._observation_count = 0
 
     def score_profile(
         self,
@@ -357,6 +370,7 @@ class MapDetector:
         if not self.profiles or elapsed_seconds > self.max_elapsed_seconds:
             return None
 
+        self._observation_count += 1
         dots = detect_creep_dots(minimap_bgr)
         if len(dots) < 3:
             self._candidate_name = None

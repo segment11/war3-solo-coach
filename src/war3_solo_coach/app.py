@@ -326,6 +326,7 @@ class CoachApp:
         self._last_frame: np.ndarray | None = None
         self._last_state: GameState | None = None
         self._last_camp_statuses: dict[str, CampStatus] = {}
+        self._pending_map_detected_event: tuple[str, int, float] | None = None
         self._last_spoken_alert: VoiceAlert | None = None
         self._last_dismissable_rule_id: str | None = None
         self._speaking_rule_id: str | None = None
@@ -446,6 +447,7 @@ class CoachApp:
         self._match_generation += 1
         self._last_vlm_s = None
         self._last_camp_statuses.clear()
+        self._pending_map_detected_event = None
         self._last_spoken_alert = None
         self._last_dismissable_rule_id = None
         self._speaking_rule_id = None
@@ -980,7 +982,6 @@ class CoachApp:
             minimap_crop = self.hud_profile.crop(frame, "minimap")
         else:
             minimap_crop = np.empty((0, 0, 3), dtype=np.uint8)
-        minimap_analysis = self.minimap_watcher.analyze(minimap_crop)
 
         viewport_crop = (
             self.hud_profile.crop(frame, "viewport")
@@ -993,6 +994,80 @@ class CoachApp:
             elapsed_hint = max(0.0, float(elapsed_s))
         else:
             elapsed_hint = 0.0
+
+        # Apply any queued manual pause toggles before running PauseDetector on this frame
+        deferred_hotkeys: list[tuple[str, Any]] = []
+        while True:
+            try:
+                ev_kind, ev_payload = self._hotkey_queue.get_nowait()
+            except queue.Empty:
+                break
+            if ev_kind == "pause_toggle":
+                if (
+                    hud_result.state.in_game
+                    or self.tracker.match_start_ts is not None
+                    or self.pause_detector.is_paused
+                ):
+                    self.pause_detector.toggle_manual_pause()
+            else:
+                deferred_hotkeys.append((ev_kind, ev_payload))
+
+        has_pending_reset = any(ev_kind == "reset" for ev_kind, _ in deferred_hotkeys)
+
+        pause_obs = self.pause_detector.update(
+            viewport_crop,
+            minimap_crop,
+            now=wall_now,
+            in_game=hud_result.state.in_game,
+            elapsed_seconds=elapsed_hint,
+            gold=hud_result.state.gold,
+            lumber=hud_result.state.lumber,
+            food_used=hud_result.state.food_used,
+        )
+
+        # Early automatic per-match map detection before MinimapWatcher.analyze() so confirmed
+        # red creep camps are masked immediately and never trigger false base_under_attack / auto_scout.
+        newly_detected_map: MapCreepProfile | None = None
+        if (
+            not has_pending_reset
+            and self._pinned_map_profile is None
+            and self.map_profile is None
+            and self.map_detector is not None
+            and hud_result.state.in_game
+            and not pause_obs.is_paused
+        ):
+            detected_map = self.map_detector.observe(minimap_crop, elapsed_seconds=elapsed_hint)
+            if detected_map is not None:
+                self.map_profile = detected_map
+                self.minimap_watcher.set_map_profile(detected_map)
+                self.tracker.set_map_profile(detected_map)
+                newly_detected_map = detected_map
+                self._pending_map_detected_event = (
+                    detected_map.map_name,
+                    len(detected_map.camps),
+                    round(self.map_detector.last_score, 4),
+                )
+                logger.info("Auto-detected map: %s", detected_map.map_name)
+
+        minimap_analysis = self.minimap_watcher.analyze(minimap_crop)
+
+        # During the brief initial confirmation window (observation_count < confirm_frames),
+        # suppress unverified enemy_blip events (e.g. SW red creep camp dots) while keeping
+        # attack_ping and camera_quadrant intact. Unknown maps resume normal blips immediately after.
+        suppress_unverified_enemy_blips = (
+            self._pinned_map_profile is None
+            and self.map_profile is None
+            and self.map_detector is not None
+            and bool(self.map_detector.profiles)
+            and self.map_detector.observation_count < self.map_detector.confirm_frames
+            and elapsed_hint <= self.map_detector.max_elapsed_seconds
+        )
+        if suppress_unverified_enemy_blips and minimap_analysis.events:
+            minimap_analysis = minimap_analysis.model_copy(
+                update={
+                    "events": [ev for ev in minimap_analysis.events if ev.kind != "enemy_blip"],
+                }
+            )
 
         activity_obs = self.activity_classifier.classify(
             viewport_crop,
@@ -1016,34 +1091,6 @@ class CoachApp:
         if elapsed_s is not None and smoothed_state.in_game and self.tracker.match_start_ts is None:
             self.tracker.match_start_ts = 0.0
 
-        # Apply any queued manual pause toggles before running PauseDetector on this frame
-        deferred_hotkeys: list[tuple[str, Any]] = []
-        while True:
-            try:
-                ev_kind, ev_payload = self._hotkey_queue.get_nowait()
-            except queue.Empty:
-                break
-            if ev_kind == "pause_toggle":
-                if (
-                    smoothed_state.in_game
-                    or self.tracker.match_start_ts is not None
-                    or self.pause_detector.is_paused
-                ):
-                    self.pause_detector.toggle_manual_pause()
-            else:
-                deferred_hotkeys.append((ev_kind, ev_payload))
-
-        pause_obs = self.pause_detector.update(
-            viewport_crop,
-            minimap_crop,
-            now=wall_now,
-            in_game=raw_state.in_game,
-            elapsed_seconds=elapsed_hint,
-            gold=raw_state.gold,
-            lumber=raw_state.lumber,
-            food_used=raw_state.food_used,
-        )
-
         prev_reset_count = self.tracker.reset_count
         prev_enemy_race = self.tracker.enemy_race
         prev_match_elapsed = self._last_match_elapsed
@@ -1065,6 +1112,9 @@ class CoachApp:
         if auto_reset:
             self._finish_active_session(result="ended", enemy_race=prev_enemy_race)
             self._reset_match_state()
+            state = state.model_copy(update={"camps": self.tracker._copy_camps()})
+            self._last_state = state
+            newly_detected_map = None
 
         if self._session_id is None and state.in_game:
             self._ensure_session()
@@ -1086,8 +1136,55 @@ class CoachApp:
 
         self._last_match_elapsed = now_s
 
+        # If an opening-signature auto-reset started a new match in-game, feed this first
+        # frame of the new match to MapDetector immediately so Match 2 starts its streak cleanly.
+        if (
+            auto_reset
+            and not has_pending_reset
+            and self._pinned_map_profile is None
+            and self.map_profile is None
+            and self.map_detector is not None
+            and state.in_game
+            and not state.is_paused
+        ):
+            detected_after_reset = self.map_detector.observe(minimap_crop, elapsed_seconds=now_s)
+            if detected_after_reset is not None:
+                self.map_profile = detected_after_reset
+                self.minimap_watcher.set_map_profile(detected_after_reset)
+                self.tracker.set_map_profile(detected_after_reset)
+                state = state.model_copy(update={"camps": self.tracker._copy_camps()})
+                self._last_state = state
+                newly_detected_map = detected_after_reset
+                self._pending_map_detected_event = (
+                    detected_after_reset.map_name,
+                    len(detected_after_reset.camps),
+                    round(self.map_detector.last_score, 4),
+                )
+                logger.info("Auto-detected map: %s", detected_after_reset.map_name)
+
+        if newly_detected_map is not None:
+            self._last_camp_statuses = {cid: camp.status for cid, camp in state.camps.items()}
+
+        if self._pending_map_detected_event is not None and self._session_id is not None:
+            det_name, det_count, det_score = self._pending_map_detected_event
+            self._pending_map_detected_event = None
+            try:
+                self.store.update_session_map(self._session_id, det_name)
+                self.store.log_event(
+                    self._session_id,
+                    now_s,
+                    "map_detected",
+                    {
+                        "map_name": det_name,
+                        "camp_count": det_count,
+                        "score": det_score,
+                    },
+                )
+            except Exception as exc:
+                logger.warning("Failed to persist detected map to SQLite: %s", exc)
+
         # 2. Persist newly cleared creep camps and status transitions
-        if self._session_id is not None and state.camps:
+        if not auto_reset and self._session_id is not None and state.camps:
             for camp_id, camp in state.camps.items():
                 prev_status = self._last_camp_statuses.get(camp_id)
                 if prev_status != camp.status:
@@ -1127,39 +1224,6 @@ class CoachApp:
             now_s = 0.0
             self._last_match_elapsed = 0.0
         self._last_state = state
-
-        # 3.5 Automatic per-match map detection (when no --map profile is pinned)
-        if (
-            not manual_reset
-            and self._pinned_map_profile is None
-            and self.map_profile is None
-            and self.map_detector is not None
-            and state.in_game
-            and not state.is_paused
-        ):
-            detected_map = self.map_detector.observe(minimap_crop, elapsed_seconds=now_s)
-            if detected_map is not None:
-                self.map_profile = detected_map
-                self.minimap_watcher.set_map_profile(detected_map)
-                self.tracker.set_map_profile(detected_map)
-                state = state.model_copy(update={"camps": self.tracker._copy_camps()})
-                self._last_state = state
-                logger.info("Auto-detected map: %s", detected_map.map_name)
-                if self._session_id is not None:
-                    try:
-                        self.store.update_session_map(self._session_id, detected_map.map_name)
-                        self.store.log_event(
-                            self._session_id,
-                            now_s,
-                            "map_detected",
-                            {
-                                "map_name": detected_map.map_name,
-                                "camp_count": len(detected_map.camps),
-                                "score": round(self.map_detector.last_score, 4),
-                            },
-                        )
-                    except Exception as exc:
-                        logger.warning("Failed to persist detected map to SQLite: %s", exc)
 
         # 4. Tier 1 deterministic ReflexEngine (suppressed while paused or immediately after reset)
         if not did_reset and not state.is_paused:

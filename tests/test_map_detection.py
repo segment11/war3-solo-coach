@@ -11,6 +11,7 @@ import pytest
 from war3_solo_coach.app import CoachApp
 from war3_solo_coach.capture.base import (
     HUDProfile,
+    MapCampDef,
     MapCreepProfile,
     load_hud_profile,
     load_map_profile,
@@ -233,9 +234,10 @@ def test_load_map_profiles_from_dir_skips_invalid_files(tmp_path: Path, caplog: 
 
 
 def test_detect_creep_dots_filters_noise_oversized_blobs_and_handles_bgra():
-    # Empty / invalid inputs return []
+    # Empty / invalid inputs (including 4D arrays) return []
     assert detect_creep_dots(np.empty((0, 0, 3), dtype=np.uint8)) == []
     assert detect_creep_dots(np.zeros((20, 20), dtype=np.uint8)) == []
+    assert detect_creep_dots(np.zeros((1, 20, 20, 3), dtype=np.uint8)) == []
 
     minimap = np.full((256, 256, 3), (18, 28, 20), dtype=np.uint8)
     # 1 valid green, 1 valid orange, 1 valid red
@@ -476,10 +478,16 @@ def test_dynamic_map_binding_preserves_tracker_state_and_updates_store():
     assert s2.elapsed_seconds == pytest.approx(8.5)
     assert tracker.camps == {}
 
-    # Binding map mid-match seeds camps without touching match clock, enemy_race, or posture
+    # Binding map mid-match seeds camps without touching match clock, floating gold, enemy_race, or posture
+    rich = GameState(in_game=True, gold=650, lumber=150, food_used=15, food_max=20)
+    tracker.update(rich, now=25.0)
+    assert tracker._floating_gold_seconds > 0.0
+    prev_floating_gold = tracker._floating_gold_seconds
+
     tracker.set_map_profile(amazonia)
     assert tracker.match_start_ts == pytest.approx(10.0)
-    assert tracker.elapsed_seconds == pytest.approx(8.5)
+    assert tracker.elapsed_seconds == pytest.approx(15.0)
+    assert tracker._floating_gold_seconds == pytest.approx(prev_floating_gold)
     assert tracker.enemy_race == "orc"
     assert tracker.opponent_posture == OpponentPosture.FAST_TECH
     assert len(tracker.camps) == len(amazonia.camps)
@@ -679,3 +687,418 @@ def test_pinned_map_profile_overrides_auto_detection_and_persists_across_reset(t
             "SELECT COUNT(*) FROM match_events WHERE event_type = 'map_detected'"
         ).fetchone()[0]
         assert detected_events == 0
+
+
+# ---------------------------------------------------------------------------
+# 7. Regression Tests: No False Base-Under-Attack / Auto-Scout, Auto-Resets & Validation
+# ---------------------------------------------------------------------------
+
+
+class _CountingStrategist:
+    """Stub Tier 2 Strategist tracking any auto_scout or periodic VLM calls."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.memory_notes: list[str] = []
+        self.detected_enemy_race: str | None = None
+        self.detected_posture: OpponentPosture | None = None
+
+    def reset(self) -> None:
+        self.memory_notes.clear()
+        self.detected_enemy_race = None
+        self.detected_posture = None
+
+    async def advise(self, state, frame, *, trigger_reason, **kwargs):  # type: ignore[no-untyped-def]
+        self.calls.append(str(trigger_reason))
+        return None
+
+    async def aclose(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize("map_file", ["amazonia.yaml", "last_refuge.yaml"])
+def test_no_false_base_under_attack_or_auto_scout_during_map_auto_detection(
+    tmp_path: Path,
+    map_file: str,
+):
+    """SW red camps must NEVER trigger false CRITICAL base_under_attack or auto_scout on Frames 1-2."""
+    hud_profile = load_hud_profile(CLASSIC_16X9_PATH)
+    target_map = load_map_profile(MAPS_DIR / map_file)
+    strategist = _CountingStrategist()
+
+    cfg = AppConfig(
+        language="en",
+        race="night_elf",
+        profile=str(CLASSIC_16X9_PATH),
+        playbook_dir=str(REPO_ROOT / "playbooks"),
+        knowledge_path=str(REPO_ROOT / "knowledge" / "war3-solo-coach.md"),
+        maps_dir=str(MAPS_DIR),
+        map_profile=None,
+        db_path=str(tmp_path / f"{target_map.map_name}.db"),
+    )
+
+    async def _run() -> None:
+        async with CoachApp(
+            cfg,
+            tts=ConsoleTTSBackend(),
+            strategist=strategist,  # type: ignore[arg-type]
+            enable_vlm=True,
+            enable_hotkeys=False,
+        ) as app:
+            for idx in range(3):
+                frame = _render_game_frame(hud_profile, target_map, viewport_shift=idx)
+                alerts = await app.process_frame(frame, elapsed_s=float(idx + 1), await_tts=True)
+                await asyncio.sleep(0)
+                assert all(a.rule_id != "base_under_attack" for a in alerts), (
+                    f"False base_under_attack on frame {idx + 1} for {target_map.map_name}"
+                )
+
+            assert app.map_profile is not None
+            assert app.map_profile.map_name == target_map.map_name
+            assert app._last_camp_statuses == {
+                c.camp_id: CampStatus.ALIVE for c in target_map.camps
+            }
+            assert strategist.calls == [], f"Unexpected VLM auto_scout triggers: {strategist.calls}"
+
+            # Real attack_ping brightness flash in own_main MUST still trigger base_under_attack!
+            ping_frame = _render_game_frame(hud_profile, target_map, viewport_shift=4)
+            mx1, my1, mx2, my2 = hud_profile.rois["minimap"].to_pixels(1920, 1080)
+            mh, mw = my2 - my1, mx2 - mx1
+            # Bright flash in bottom-left own_main quadrant (away from camera box)
+            cv2.circle(
+                ping_frame[my1:my2, mx1:mx2],
+                (int(mw * 0.12), int(mh * 0.90)),
+                6,
+                (250, 250, 250),
+                -1,
+            )
+            ping_alerts = await app.process_frame(ping_frame, elapsed_s=4.0, await_tts=True)
+            assert any(a.rule_id == "base_under_attack" for a in ping_alerts)
+
+    asyncio.run(_run())
+
+
+def test_real_attack_ping_still_fires_during_map_detector_warmup(tmp_path: Path):
+    """During the brief warmup window (obs < confirm_frames), attack_ping is NOT suppressed."""
+    hud_profile = load_hud_profile(CLASSIC_16X9_PATH)
+    amazonia = load_map_profile(MAPS_DIR / "amazonia.yaml")
+    profiles = load_map_profiles_from_dir(MAPS_DIR)
+
+    cfg = AppConfig(
+        language="en",
+        race="night_elf",
+        profile=str(CLASSIC_16X9_PATH),
+        playbook_dir=str(REPO_ROOT / "playbooks"),
+        knowledge_path=str(REPO_ROOT / "knowledge" / "war3-solo-coach.md"),
+        maps_dir=str(MAPS_DIR),
+        map_profile=None,
+        db_path=str(tmp_path / "warmup_ping.db"),
+    )
+
+    async def _run() -> None:
+        detector = MapDetector(profiles, confirm_frames=3)
+        async with CoachApp(
+            cfg,
+            tts=ConsoleTTSBackend(),
+            map_detector=detector,
+            enable_vlm=False,
+            enable_hotkeys=False,
+        ) as app:
+            # Frame 1 (obs=1 < 3): SW red camp suppressed -> no false alert
+            f1 = _render_game_frame(hud_profile, amazonia, viewport_shift=0)
+            a1 = await app.process_frame(f1, elapsed_s=1.0, await_tts=True)
+            assert all(a.rule_id != "base_under_attack" for a in a1)
+            assert app.map_profile is None
+
+            # Frame 2 (obs=2 < 3): still warming up, but a real attack_ping MUST still fire!
+            f2 = _render_game_frame(hud_profile, amazonia, viewport_shift=1)
+            mx1, my1, mx2, my2 = hud_profile.rois["minimap"].to_pixels(1920, 1080)
+            mh, mw = my2 - my1, mx2 - mx1
+            cv2.circle(
+                f2[my1:my2, mx1:mx2],
+                (int(mw * 0.12), int(mh * 0.90)),
+                6,
+                (250, 250, 250),
+                -1,
+            )
+            a2 = await app.process_frame(f2, elapsed_s=2.0, await_tts=True)
+            assert app.map_profile is None
+            assert any(a.rule_id == "base_under_attack" for a in a2)
+
+    asyncio.run(_run())
+
+
+def test_opening_signature_auto_reset_does_not_leak_match1_camps_into_match2(tmp_path: Path):
+    """Opening-signature auto-reset (Amazonia -> TurtleRock) leaks zero Match 1 camps into Match 2."""
+    hud_profile = load_hud_profile(CLASSIC_16X9_PATH)
+    amazonia = load_map_profile(MAPS_DIR / "amazonia.yaml")
+    turtle_rock = load_map_profile(MAPS_DIR / "turtle_rock.yaml")
+    db_path = tmp_path / "opening_reset.db"
+
+    cfg = AppConfig(
+        language="en",
+        race="night_elf",
+        profile=str(CLASSIC_16X9_PATH),
+        playbook_dir=str(REPO_ROOT / "playbooks"),
+        knowledge_path=str(REPO_ROOT / "knowledge" / "war3-solo-coach.md"),
+        maps_dir=str(MAPS_DIR),
+        map_profile=None,
+        db_path=str(db_path),
+    )
+
+    async def _run() -> None:
+        async with CoachApp(
+            cfg,
+            tts=ConsoleTTSBackend(),
+            enable_vlm=False,
+            enable_hotkeys=False,
+        ) as app:
+            # Match 1: Amazonia, auto-detected by Frame 2
+            await app.process_frame(
+                _render_game_frame(hud_profile, amazonia, gold=300, lumber=200, food_text="25/30", viewport_shift=0),
+                elapsed_s=1.0,
+                await_tts=True,
+            )
+            await app.process_frame(
+                _render_game_frame(hud_profile, amazonia, gold=300, lumber=200, food_text="25/30", viewport_shift=1),
+                elapsed_s=2.0,
+                await_tts=True,
+            )
+            assert app.map_profile is not None and app.map_profile.map_name == "Amazonia"
+
+            # Advance Match 1 past 120s and clear a camp on Amazonia
+            cleared_id = amazonia.camps[0].camp_id
+            await app.process_frame(
+                _render_game_frame(
+                    hud_profile,
+                    amazonia,
+                    gold=320,
+                    lumber=220,
+                    food_text="35/40",
+                    cleared_camps={cleared_id},
+                    viewport_shift=2,
+                ),
+                elapsed_s=130.0,
+                await_tts=True,
+            )
+            assert app.tracker.camps[cleared_id].status in (
+                CampStatus.CLEARED_BY_ME,
+                CampStatus.CLEARED_BY_ENEMY,
+            )
+
+            # Match 2 starts directly with opening signature (gold=500, lumber=150, food=5/12) on TurtleRock
+            # 3 frames ensure StateSmoother median reflects opening values and triggers 2-frame opening auto-reset
+            for step in range(4):
+                await app.process_frame(
+                    _render_game_frame(
+                        hud_profile,
+                        turtle_rock,
+                        gold=500,
+                        lumber=150,
+                        food_text="5/12",
+                        viewport_shift=3 + step,
+                    ),
+                    elapsed_s=131.0 + step,
+                    await_tts=True,
+                )
+
+            # Match 2 should now be auto-detected as TurtleRock with clean camp statuses
+            assert app.map_profile is not None
+            assert app.map_profile.map_name == "TurtleRock"
+            assert set(app._last_camp_statuses.keys()) == {c.camp_id for c in turtle_rock.camps}
+
+    asyncio.run(_run())
+
+    amazonia_camp_ids = {c.camp_id for c in amazonia.camps}
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        sessions = conn.execute("SELECT id, map_name FROM sessions ORDER BY id ASC").fetchall()
+        assert len(sessions) == 2
+        assert sessions[0]["map_name"] == "Amazonia"
+        assert sessions[1]["map_name"] == "TurtleRock"
+        match2_id = sessions[1]["id"]
+
+        # Zero Match 1 camp_cleared events or camp_states leaked into Match 2
+        m2_camp_events = conn.execute(
+            "SELECT payload_json FROM match_events WHERE session_id = ? AND event_type = 'camp_cleared'",
+            (match2_id,),
+        ).fetchall()
+        assert m2_camp_events == []
+
+        m2_camp_rows = conn.execute(
+            "SELECT camp_id FROM camp_states WHERE session_id = ?",
+            (match2_id,),
+        ).fetchall()
+        assert all(row["camp_id"] not in amazonia_camp_ids for row in m2_camp_rows)
+
+
+def test_off_game_auto_reset_clears_map_and_detects_next_match(tmp_path: Path):
+    """Off-game reset (>10s off-game) resets MapDetector so Match 2 auto-detects cleanly."""
+    hud_profile = load_hud_profile(CLASSIC_16X9_PATH)
+    amazonia = load_map_profile(MAPS_DIR / "amazonia.yaml")
+    turtle_rock = load_map_profile(MAPS_DIR / "turtle_rock.yaml")
+    db_path = tmp_path / "off_game_reset.db"
+    menu_frame = np.full((1080, 1920, 3), (8, 8, 12), dtype=np.uint8)
+
+    cfg = AppConfig(
+        language="en",
+        race="night_elf",
+        profile=str(CLASSIC_16X9_PATH),
+        playbook_dir=str(REPO_ROOT / "playbooks"),
+        knowledge_path=str(REPO_ROOT / "knowledge" / "war3-solo-coach.md"),
+        maps_dir=str(MAPS_DIR),
+        map_profile=None,
+        db_path=str(db_path),
+    )
+
+    async def _run() -> None:
+        async with CoachApp(
+            cfg,
+            tts=ConsoleTTSBackend(),
+            enable_vlm=False,
+            enable_hotkeys=False,
+        ) as app:
+            # Match 1: Amazonia
+            await app.process_frame(_render_game_frame(hud_profile, amazonia, viewport_shift=0), elapsed_s=1.0, await_tts=True)
+            await app.process_frame(_render_game_frame(hud_profile, amazonia, viewport_shift=1), elapsed_s=2.0, await_tts=True)
+            assert app.map_profile is not None and app.map_profile.map_name == "Amazonia"
+
+            # Go off-game for >10s (3 frames to cross smoother majority + elapsed > 10s)
+            await app.process_frame(menu_frame, elapsed_s=5.0, await_tts=True)
+            await app.process_frame(menu_frame, elapsed_s=6.0, await_tts=True)
+            await app.process_frame(menu_frame, elapsed_s=18.0, await_tts=True)
+            assert app.map_profile is None
+            assert app.tracker.camps == {}
+
+            # Match 2: TurtleRock
+            await app.process_frame(_render_game_frame(hud_profile, turtle_rock, viewport_shift=2), elapsed_s=20.0, await_tts=True)
+            await app.process_frame(_render_game_frame(hud_profile, turtle_rock, viewport_shift=3), elapsed_s=21.0, await_tts=True)
+            await app.process_frame(_render_game_frame(hud_profile, turtle_rock, viewport_shift=4), elapsed_s=22.0, await_tts=True)
+            assert app.map_profile is not None and app.map_profile.map_name == "TurtleRock"
+
+    asyncio.run(_run())
+
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        sessions = conn.execute("SELECT map_name FROM sessions ORDER BY id ASC").fetchall()
+        assert [row["map_name"] for row in sessions] == ["Amazonia", "TurtleRock"]
+
+
+def test_map_detector_validation_margin_rejection_alternating_streak_and_reset():
+    # Parameter validation
+    with pytest.raises(ValueError, match="min_match_score"):
+        MapDetector([], min_match_score=-0.1)
+    with pytest.raises(ValueError, match="min_match_score"):
+        MapDetector([], min_match_score=1.5)
+    with pytest.raises(ValueError, match="min_match_score"):
+        MapDetector([], min_match_score=float("nan"))
+    with pytest.raises(ValueError, match="min_margin"):
+        MapDetector([], min_margin=-0.05)
+    with pytest.raises(ValueError, match="confirm_frames"):
+        MapDetector([], confirm_frames=0)
+    with pytest.raises(ValueError, match="match_tolerance"):
+        MapDetector([], match_tolerance=0.0)
+    with pytest.raises(ValueError, match="max_elapsed_seconds"):
+        MapDetector([], max_elapsed_seconds=-1.0)
+
+    # Close-margin rejection: two nearly identical profiles differ by only 1 camp out of 6
+    base_camps = [
+        MapCampDef(camp_id="c1", tier="green", quadrant="own_main", x=0.20, y=0.20),
+        MapCampDef(camp_id="c2", tier="green", quadrant="own_main", x=0.20, y=0.40),
+        MapCampDef(camp_id="c3", tier="orange", quadrant="natural", x=0.40, y=0.20),
+        MapCampDef(camp_id="c4", tier="orange", quadrant="center", x=0.50, y=0.50),
+        MapCampDef(camp_id="c5", tier="red", quadrant="center", x=0.80, y=0.20),
+    ]
+    map_a = MapCreepProfile(
+        map_name="CloneA",
+        camps=[*base_camps, MapCampDef(camp_id="c6", tier="red", quadrant="enemy_half", x=0.80, y=0.80)],
+    )
+    map_b = MapCreepProfile(
+        map_name="CloneB",
+        camps=[*base_camps, MapCampDef(camp_id="c6", tier="red", quadrant="enemy_half", x=0.82, y=0.82)],
+    )
+    clone_detector = MapDetector([map_a, map_b], min_match_score=0.65, min_margin=0.10, confirm_frames=1)
+    clone_minimap = _render_minimap_from_profile(map_a)
+    assert clone_detector.observe(clone_minimap, elapsed_seconds=1.0) is None
+    assert clone_detector.observation_count == 1
+
+    # Streak resets when alternating between two distinct maps
+    amazonia = load_map_profile(MAPS_DIR / "amazonia.yaml")
+    turtle_rock = load_map_profile(MAPS_DIR / "turtle_rock.yaml")
+    minimap_a = _render_minimap_from_profile(amazonia)
+    minimap_t = _render_minimap_from_profile(turtle_rock)
+
+    alt_detector = MapDetector([amazonia, turtle_rock], confirm_frames=2)
+    assert alt_detector.observe(minimap_a, elapsed_seconds=1.0) is None
+    assert alt_detector.observe(minimap_t, elapsed_seconds=2.0) is None
+    assert alt_detector.observe(minimap_a, elapsed_seconds=3.0) is None
+    assert alt_detector.detected_profile is None
+    assert alt_detector.observation_count == 3
+    # Second consecutive Amazonia locks cleanly
+    locked = alt_detector.observe(minimap_a, elapsed_seconds=4.0)
+    assert locked is not None and locked.map_name == "Amazonia"
+
+    # reset() clears detected_profile, last_score, streak, and observation_count
+    alt_detector.reset()
+    assert alt_detector.detected_profile is None
+    assert alt_detector.last_score == 0.0
+    assert alt_detector.observation_count == 0
+
+
+def test_extract_map_profile_from_image_rejects_empty_and_corrupt_files(tmp_path: Path):
+    empty_file = tmp_path / "empty.png"
+    empty_file.write_bytes(b"")
+    with pytest.raises(ValueError, match="empty"):
+        extract_map_profile_from_image(
+            empty_file,
+            CLASSIC_16X9_PATH,
+            map_name="Empty",
+            out_yaml=tmp_path / "out1.yaml",
+        )
+
+    corrupt_file = tmp_path / "corrupt.png"
+    corrupt_file.write_bytes(b"not-a-valid-png-image")
+    with pytest.raises(ValueError, match="Failed to decode"):
+        extract_map_profile_from_image(
+            corrupt_file,
+            CLASSIC_16X9_PATH,
+            map_name="Corrupt",
+            out_yaml=tmp_path / "out2.yaml",
+        )
+
+
+def test_coach_app_handles_nonexistent_and_empty_maps_dir_cleanly(tmp_path: Path):
+    hud_profile = load_hud_profile(CLASSIC_16X9_PATH)
+    amazonia = load_map_profile(MAPS_DIR / "amazonia.yaml")
+    empty_maps_dir = tmp_path / "empty_maps"
+    empty_maps_dir.mkdir()
+
+    for label, target_dir in (
+        ("missing", tmp_path / "does_not_exist_maps"),
+        ("empty", empty_maps_dir),
+    ):
+        cfg = AppConfig(
+            language="en",
+            race="night_elf",
+            profile=str(CLASSIC_16X9_PATH),
+            playbook_dir=str(REPO_ROOT / "playbooks"),
+            knowledge_path=str(REPO_ROOT / "knowledge" / "war3-solo-coach.md"),
+            maps_dir=str(target_dir),
+            map_profile=None,
+            db_path=str(tmp_path / f"{label}.db"),
+        )
+
+        async def _run(c: AppConfig = cfg) -> None:
+            async with CoachApp(
+                c,
+                tts=ConsoleTTSBackend(),
+                enable_vlm=False,
+                enable_hotkeys=False,
+            ) as app:
+                assert app.map_detector is not None
+                assert app.map_detector.profiles == []
+                frame = _render_game_frame(hud_profile, amazonia, viewport_shift=0)
+                await app.process_frame(frame, elapsed_s=1.0, await_tts=True)
+                assert app.map_profile is None
+
+        asyncio.run(_run())
