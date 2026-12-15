@@ -77,6 +77,7 @@ class QuickResponseEvent(BaseModel):
 
 class GameState(BaseModel):
     in_game: bool = False
+    is_paused: bool = False
     elapsed_seconds: float = Field(default=0.0, ge=0.0)
     player_race: str = "night_elf"
     enemy_race: str | None = None

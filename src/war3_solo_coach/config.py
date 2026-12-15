@@ -63,6 +63,8 @@ class SpeechConfig(BaseModel):
     stt_api_key_env: str | None = None
     ptt_hotkey: str = "v"
     scout_hotkey: str = "f8"
+    reset_hotkey: str = "f9"
+    pause_hotkey: str = "pause"
 
     def resolve_stt_api_key(self) -> str:
         if self.stt_api_key:

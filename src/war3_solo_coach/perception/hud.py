@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 import cv2
 import numpy as np
 from pydantic import BaseModel, Field
@@ -12,11 +14,16 @@ _UPKEEP_MIN_RATIO = 0.02
 _IDLE_WORKER_MIN_RATIO = 0.12
 _HERO_ACTIVE_MIN_FILL = 0.03
 _BAR_COL_MIN_VERTICAL_RATIO = 0.25
+_CLOCK_PHASE_MIN_RATIO = 0.08
+_CLOCK_PHASE_DOMINANCE_RATIO = 1.8
+
+DayNightPhase = Literal["day", "night", "unknown"]
 
 
 class HUDParseResult(BaseModel):
     state: GameState
     confidences: dict[str, float] = Field(default_factory=dict)
+    day_night_phase: DayNightPhase = "unknown"
 
 
 class HUDParser:
@@ -84,6 +91,21 @@ class HUDParser:
         active_ratio = float(np.mean((hsv[:, :, 1] >= 70) & (hsv[:, :, 2] >= 100)))
         return active_ratio > _IDLE_WORKER_MIN_RATIO, active_ratio
 
+    @staticmethod
+    def _parse_day_night_clock(crop_bgr: np.ndarray) -> DayNightPhase:
+        if crop_bgr.size == 0 or crop_bgr.ndim < 3 or crop_bgr.shape[2] < 3:
+            return "unknown"
+        bgr = crop_bgr[:, :, :3] if crop_bgr.shape[2] > 3 else crop_bgr
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        h, s, v = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+        sun_ratio = float(np.mean((h >= 12) & (h <= 40) & (s >= 90) & (v >= 130)))
+        moon_ratio = float(np.mean((h >= 95) & (h <= 135) & (s >= 70) & (v >= 100)))
+        if sun_ratio >= _CLOCK_PHASE_MIN_RATIO and sun_ratio >= _CLOCK_PHASE_DOMINANCE_RATIO * moon_ratio:
+            return "day"
+        if moon_ratio >= _CLOCK_PHASE_MIN_RATIO and moon_ratio >= _CLOCK_PHASE_DOMINANCE_RATIO * sun_ratio:
+            return "night"
+        return "unknown"
+
     def parse(self, frame_bgr: np.ndarray) -> HUDParseResult:
         if frame_bgr.size == 0 or frame_bgr.ndim < 3 or frame_bgr.shape[2] < 3:
             return HUDParseResult(state=GameState(in_game=False), confidences={})
@@ -134,6 +156,17 @@ class HUDParser:
         idle_worker, idle_ratio = self._detect_idle_worker(self.profile.crop(bgr, "idle_worker"))
         confidences["idle_worker"] = idle_ratio
 
+        clock_key = (
+            "day_night_clock"
+            if "day_night_clock" in self.profile.rois
+            else ("clock" if "clock" in self.profile.rois else None)
+        )
+        day_night_phase: DayNightPhase = (
+            self._parse_day_night_clock(self.profile.crop(bgr, clock_key))
+            if clock_key is not None
+            else "unknown"
+        )
+
         valid_hud_signals = sum(
             (
                 gold is not None,
@@ -154,4 +187,8 @@ class HUDParser:
             idle_worker=idle_worker,
             heroes=heroes,
         )
-        return HUDParseResult(state=state, confidences=confidences)
+        return HUDParseResult(
+            state=state,
+            confidences=confidences,
+            day_night_phase=day_night_phase,
+        )

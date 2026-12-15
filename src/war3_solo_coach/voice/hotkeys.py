@@ -92,8 +92,10 @@ def normalize_pynput_key(key: Any) -> str:
         if token:
             return token
 
-    # 3. Win32 VK fallback when char is None or a control character: numpad 0..9 and F1..F24.
+    # 3. Win32 VK fallback when char is None or a control character: Pause, numpad 0..9, and F1..F24.
     if vk is not None:
+        if vk == 0x13:
+            return "pause"
         if 0x60 <= vk <= 0x69:
             return f"numpad_{vk - 0x60}"
         if 0x70 <= vk <= 0x87:
@@ -120,21 +122,29 @@ class HotkeyBridge:
         *,
         ptt_hotkey: str = "v",
         scout_hotkey: str = "f8",
+        reset_hotkey: str = "f9",
+        pause_hotkey: str = "pause",
         foreground_checker: Callable[[], bool] | None = None,
         on_quick_response: Callable[[QuickResponseEvent], None] | None = None,
         on_ptt_start: Callable[[], None] | None = None,
         on_ptt_stop: Callable[[], None] | None = None,
         on_scout: Callable[[], None] | None = None,
+        on_reset: Callable[[], None] | None = None,
+        on_pause_toggle: Callable[[], None] | None = None,
         clock_ms: Callable[[], float] | None = None,
     ) -> None:
         self._quick_response = quick_response
         self._ptt_hotkey: str = normalize_pynput_key(ptt_hotkey)
         self._scout_hotkey: str = normalize_pynput_key(scout_hotkey)
+        self._reset_hotkey: str = normalize_pynput_key(reset_hotkey)
+        self._pause_hotkey: str = normalize_pynput_key(pause_hotkey)
         self._foreground_checker = foreground_checker
         self._on_quick_response = on_quick_response
         self._on_ptt_start = on_ptt_start
         self._on_ptt_stop = on_ptt_stop
         self._on_scout = on_scout
+        self._on_reset = on_reset
+        self._on_pause_toggle = on_pause_toggle
         self._clock_ms: Callable[[], float] = (
             clock_ms if clock_ms is not None else (lambda: time.monotonic() * 1000.0)
         )
@@ -143,6 +153,8 @@ class HotkeyBridge:
         self._held_modifiers: set[str] = set()
         self._ptt_held: bool = False
         self._scout_held: bool = False
+        self._reset_held: bool = False
+        self._pause_held: bool = False
         self._match_elapsed_s: float = 0.0
 
     @property
@@ -159,6 +171,16 @@ class HotkeyBridge:
     def scout_held(self) -> bool:
         with self._lock:
             return self._scout_held
+
+    @property
+    def reset_held(self) -> bool:
+        with self._lock:
+            return self._reset_held
+
+    @property
+    def pause_held(self) -> bool:
+        with self._lock:
+            return self._pause_held
 
     @property
     def in_chat(self) -> bool:
@@ -219,6 +241,8 @@ class HotkeyBridge:
     def _clear_on_focus_loss_locked(self) -> bool:
         self._held_modifiers.clear()
         self._scout_held = False
+        self._reset_held = False
+        self._pause_held = False
         was_ptt_held = self._ptt_held
         self._ptt_held = False
         return was_ptt_held
@@ -259,6 +283,8 @@ class HotkeyBridge:
         fire_ptt_stop = False
         fire_ptt_start = False
         fire_scout = False
+        fire_reset = False
+        fire_pause_toggle = False
         with self._lock:
             if not fg:
                 fire_ptt_stop = self._clear_on_focus_loss_locked()
@@ -277,6 +303,16 @@ class HotkeyBridge:
                     self._scout_held = True
                     fire_scout = True
 
+            if self._reset_hotkey and norm == self._reset_hotkey and fg and not mods and not in_chat:
+                if not self._reset_held:
+                    self._reset_held = True
+                    fire_reset = True
+
+            if self._pause_hotkey and norm == self._pause_hotkey and fg and not mods and not in_chat:
+                if not self._pause_held:
+                    self._pause_held = True
+                    fire_pause_toggle = True
+
             events = self._quick_response.on_key_down(
                 norm,
                 ts_ms,
@@ -291,6 +327,10 @@ class HotkeyBridge:
             _safe_invoke("on_ptt_start", self._on_ptt_start)
         if fire_scout and self._on_scout is not None:
             _safe_invoke("on_scout", self._on_scout)
+        if fire_reset and self._on_reset is not None:
+            _safe_invoke("on_reset", self._on_reset)
+        if fire_pause_toggle and self._on_pause_toggle is not None:
+            _safe_invoke("on_pause_toggle", self._on_pause_toggle)
         if self._on_quick_response is not None:
             for ev in events:
                 _safe_invoke("on_quick_response", self._on_quick_response, ev)
@@ -309,6 +349,10 @@ class HotkeyBridge:
                 return
             if self._scout_hotkey and norm == self._scout_hotkey:
                 self._scout_held = False
+            if self._reset_hotkey and norm == self._reset_hotkey:
+                self._reset_held = False
+            if self._pause_hotkey and norm == self._pause_hotkey:
+                self._pause_held = False
             if self._ptt_hotkey and norm == self._ptt_hotkey and self._ptt_held:
                 self._ptt_held = False
                 fire_ptt_stop = True
@@ -338,6 +382,8 @@ class HotkeyBridge:
         with self._lock:
             self._held_modifiers.clear()
             self._scout_held = False
+            self._reset_held = False
+            self._pause_held = False
             was_ptt_held = self._ptt_held
             self._ptt_held = False
             self._quick_response.reset()

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from war3_solo_coach.capture.base import MapCreepProfile
 from war3_solo_coach.state.models import (
@@ -23,6 +23,12 @@ _MORPH_SPEND_THRESHOLD = 40
 _EARLY_MID_FLOAT_GOLD_THRESHOLD = 500
 _LATE_FLOAT_GOLD_THRESHOLD = 750
 _LATE_PHASE_SECONDS = 600.0
+_DAY_NIGHT_HALF_CYCLE_SECONDS = 240.0
+_DAY_NIGHT_MIN_SNAP_DRIFT_SECONDS = 3.0
+_DAY_NIGHT_MAX_SNAP_DRIFT_SECONDS = 45.0
+_DAY_NIGHT_CONFIRM_FRAMES = 2
+_OPENING_RESET_MIN_ELAPSED_SECONDS = 120.0
+_OPENING_RESET_CONFIRM_FRAMES = 2
 
 
 class MatchTracker:
@@ -56,9 +62,19 @@ class MatchTracker:
 
         self.match_start_ts: float | None = None
         self.elapsed_seconds: float = 0.0
+        self.is_paused: bool = False
+        self.reset_count: int = 0
         self.opponent_posture: OpponentPosture = OpponentPosture.UNKNOWN
         self.enemy_race: str | None = None
         self.camps: dict[str, CreepCampState] = {}
+
+        self._paused_seconds: float = 0.0
+        self._clock_offset_seconds: float = 0.0
+        self._had_capture_gap: bool = False
+        self._confirmed_day_night: Literal["day", "night"] | None = None
+        self._pending_day_night: Literal["day", "night"] | None = None
+        self._pending_day_night_streak: int = 0
+        self._opening_signature_streak: int = 0
 
         self._last_seen_ts: float | None = None
         self._off_game_since: float | None = None
@@ -98,12 +114,27 @@ class MatchTracker:
         cleaned = race.strip().lower()
         self.enemy_race = cleaned or None
 
+    def notify_capture_gap(self) -> None:
+        """Mark a capture outage (e.g. minimized War3) so next active tick has dt=0 for floating gold."""
+        self._had_capture_gap = True
+        self._need_lumber_rebaseline = True
+
     def reset(self) -> None:
+        self.reset_count += 1
         self.match_start_ts = None
         self.elapsed_seconds = 0.0
+        self.is_paused = False
         self.opponent_posture = OpponentPosture.UNKNOWN
         self.enemy_race = None
         self.camps = self._seed_camps()
+
+        self._paused_seconds = 0.0
+        self._clock_offset_seconds = 0.0
+        self._had_capture_gap = False
+        self._confirmed_day_night = None
+        self._pending_day_night = None
+        self._pending_day_night_streak = 0
+        self._opening_signature_streak = 0
 
         self._last_seen_ts = None
         self._off_game_since = None
@@ -116,6 +147,69 @@ class MatchTracker:
         self._lumber_intervals.clear()
         self._unspent_food_drops = 0
         self._floating_gold_seconds = 0.0
+
+    @staticmethod
+    def _is_opening_signature(raw_state: GameState) -> bool:
+        return (
+            raw_state.gold is not None
+            and 400 <= raw_state.gold <= 550
+            and raw_state.lumber is not None
+            and raw_state.lumber <= 50
+            and raw_state.food_used is not None
+            and raw_state.food_used <= 6
+            and raw_state.food_max is not None
+            and raw_state.food_max <= 12
+        )
+
+    def _calibrate_day_night_clock(
+        self,
+        day_night_phase: Literal["day", "night", "unknown"],
+    ) -> None:
+        if day_night_phase not in ("day", "night"):
+            self._pending_day_night = None
+            self._pending_day_night_streak = 0
+            return
+
+        if self._confirmed_day_night is None:
+            self._confirmed_day_night = day_night_phase
+            self._pending_day_night = None
+            self._pending_day_night_streak = 0
+            return
+
+        if day_night_phase == self._confirmed_day_night:
+            self._pending_day_night = None
+            self._pending_day_night_streak = 0
+            return
+
+        if self._pending_day_night == day_night_phase:
+            self._pending_day_night_streak += 1
+        else:
+            self._pending_day_night = day_night_phase
+            self._pending_day_night_streak = 1
+
+        if self._pending_day_night_streak < _DAY_NIGHT_CONFIRM_FRAMES:
+            return
+
+        prev_phase = self._confirmed_day_night
+        self._confirmed_day_night = day_night_phase
+        self._pending_day_night = None
+        self._pending_day_night_streak = 0
+
+        if prev_phase == "day" and day_night_phase == "night":
+            # Odd multiples of 240s: 240, 720, 1200, ...
+            k = max(0, round((self.elapsed_seconds / _DAY_NIGHT_HALF_CYCLE_SECONDS - 1.0) / 2.0))
+            target_s = (2 * k + 1) * _DAY_NIGHT_HALF_CYCLE_SECONDS
+        elif prev_phase == "night" and day_night_phase == "day":
+            # Even positive multiples of 240s: 480, 960, 1440, ...
+            k = max(1, round(self.elapsed_seconds / (2.0 * _DAY_NIGHT_HALF_CYCLE_SECONDS)))
+            target_s = 2 * k * _DAY_NIGHT_HALF_CYCLE_SECONDS
+        else:
+            return
+
+        drift = target_s - self.elapsed_seconds
+        if _DAY_NIGHT_MIN_SNAP_DRIFT_SECONDS <= abs(drift) <= _DAY_NIGHT_MAX_SNAP_DRIFT_SECONDS:
+            self._clock_offset_seconds += drift
+            self.elapsed_seconds = target_s
 
     def _compute_lumber_rate(self, now: float) -> float | None:
         cutoff = now - self.lumber_window_seconds
@@ -141,24 +235,47 @@ class MatchTracker:
         raw_state: GameState,
         now: float,
         minimap_analysis: MinimapAnalysis | None = None,
+        *,
+        is_paused: bool = False,
+        pause_backdate_seconds: float = 0.0,
+        day_night_phase: Literal["day", "night", "unknown"] = "unknown",
     ) -> GameState:
         if not math.isfinite(now):
             raise ValueError(f"now must be finite, got {now}")
+        if not math.isfinite(pause_backdate_seconds) or pause_backdate_seconds < 0.0:
+            raise ValueError(
+                f"pause_backdate_seconds must be finite and non-negative, got {pause_backdate_seconds}"
+            )
 
         # Clamp backwards timestamps during an active match so clocks and windows never regress.
         if self.match_start_ts is not None and self._last_seen_ts is not None and now < self._last_seen_ts:
             now = self._last_seen_ts
 
-        if not raw_state.in_game:
-            if self.match_start_ts is not None:
-                self._last_seen_ts = now
-                if self._off_game_since is None:
-                    self._off_game_since = now
-                if (now - self._off_game_since) >= self.off_game_reset_seconds:
-                    self.reset()
+        # Active match paused: freeze active clock, suppress off-game reset, freeze floating gold.
+        if is_paused and self.match_start_ts is not None:
+            tick_gap = max(0.0, now - self._last_seen_ts) if self._last_seen_ts is not None else 0.0
+            if not self.is_paused:
+                raw_elapsed = max(
+                    0.0,
+                    now - self.match_start_ts - self._paused_seconds + self._clock_offset_seconds,
+                )
+                delta_pause = min(max(float(pause_backdate_seconds), tick_gap), raw_elapsed)
+                self._paused_seconds += delta_pause
+            else:
+                self._paused_seconds += tick_gap
+
+            self._last_seen_ts = now
+            self.is_paused = True
+            self._need_lumber_rebaseline = True
+            self._off_game_since = None
+            self.elapsed_seconds = max(
+                0.0,
+                now - self.match_start_ts - self._paused_seconds + self._clock_offset_seconds,
+            )
             return raw_state.model_copy(
                 update={
-                    "in_game": False,
+                    "in_game": raw_state.in_game,
+                    "is_paused": True,
                     "elapsed_seconds": self.elapsed_seconds,
                     "player_race": self.player_race,
                     "enemy_race": self.enemy_race,
@@ -170,7 +287,41 @@ class MatchTracker:
                 }
             )
 
-        # 1. Match lifecycle & elapsed clock
+        if not raw_state.in_game:
+            if self.match_start_ts is not None:
+                if self.is_paused:
+                    if self._last_seen_ts is not None:
+                        self._paused_seconds += max(0.0, now - self._last_seen_ts)
+                    self.is_paused = False
+                    self._need_lumber_rebaseline = True
+                self._last_seen_ts = now
+                if self._off_game_since is None:
+                    self._off_game_since = now
+                if (now - self._off_game_since) >= self.off_game_reset_seconds:
+                    self.reset()
+            return raw_state.model_copy(
+                update={
+                    "in_game": False,
+                    "is_paused": False,
+                    "elapsed_seconds": self.elapsed_seconds,
+                    "player_race": self.player_race,
+                    "enemy_race": self.enemy_race,
+                    "opponent_posture": self.opponent_posture,
+                    "lumber_rate_per_min": None,
+                    "unspent_food_drops": self._unspent_food_drops,
+                    "floating_gold_seconds": self._floating_gold_seconds,
+                    "camps": self._copy_camps(),
+                }
+            )
+
+        # 1. Match lifecycle & active-only elapsed clock
+        was_paused = self.is_paused
+        if was_paused:
+            if self._last_seen_ts is not None:
+                self._paused_seconds += max(0.0, now - self._last_seen_ts)
+            self.is_paused = False
+            self._need_lumber_rebaseline = True
+
         # Brief off-game (< off_game_reset_seconds, e.g. Alt-Tab or HUD dropout) keeps the live
         # War3 match clock running while pausing dt for floating-gold and re-baselining lumber
         # intervals so cross-gap samples cannot distort rolling rates.
@@ -179,16 +330,46 @@ class MatchTracker:
         if was_off_game:
             self._need_lumber_rebaseline = True
 
+        had_capture_gap = self._had_capture_gap
+        self._had_capture_gap = False
+        if had_capture_gap:
+            self._need_lumber_rebaseline = True
+
         if self.match_start_ts is None:
             self.match_start_ts = now
             self._last_in_game_ts = now
             dt = 0.0
         else:
-            dt = 0.0 if (was_off_game or self._last_in_game_ts is None) else max(0.0, now - self._last_in_game_ts)
+            dt = (
+                0.0
+                if (was_off_game or was_paused or had_capture_gap or self._last_in_game_ts is None)
+                else max(0.0, now - self._last_in_game_ts)
+            )
             self._last_in_game_ts = now
 
         self._last_seen_ts = now
-        self.elapsed_seconds = max(0.0, now - self.match_start_ts)
+        self.elapsed_seconds = max(
+            0.0,
+            now - self.match_start_ts - self._paused_seconds + self._clock_offset_seconds,
+        )
+
+        # New-match opening signature auto-reset (catches returning from minimize straight into a new round)
+        if self.elapsed_seconds >= _OPENING_RESET_MIN_ELAPSED_SECONDS and self._is_opening_signature(
+            raw_state
+        ):
+            self._opening_signature_streak += 1
+            if self._opening_signature_streak >= _OPENING_RESET_CONFIRM_FRAMES:
+                self.reset()
+                self.match_start_ts = now
+                self._last_in_game_ts = now
+                self._last_seen_ts = now
+                self.elapsed_seconds = 0.0
+                dt = 0.0
+        else:
+            self._opening_signature_streak = 0
+
+        # Day/Night clock anti-drift calibration
+        self._calibrate_day_night_clock(day_night_phase)
 
         prev_gold = self._prev_gold
         prev_lumber = self._prev_lumber
@@ -278,6 +459,7 @@ class MatchTracker:
         return raw_state.model_copy(
             update={
                 "in_game": True,
+                "is_paused": False,
                 "elapsed_seconds": self.elapsed_seconds,
                 "player_race": self.player_race,
                 "enemy_race": self.enemy_race,

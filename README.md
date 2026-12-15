@@ -136,6 +136,8 @@ Double-tap keys within `40–260 ms` (no modifiers held; automatically paused wh
 | **`d × 2`** | `QR_D` | Cancel pending question silently | **Dismiss / Mute Topic** — silence last alert rule for `90s` |
 | **`V` (hold)** | PTT | Push-to-Talk freeform voice question | Push-to-Talk freeform voice question |
 | **`F8`** | Scout | Manual scout snapshot | Manual scout snapshot |
+| **`F9`** | Reset | Manual match reset (closes session & resets clock/state) | Manual match reset (closes session & resets clock/state) |
+| **`Pause`** | Pause | Manual pause/resume toggle (alongside automatic visual freeze detection) | Manual pause/resume toggle (alongside automatic visual freeze detection) |
 
 ---
 

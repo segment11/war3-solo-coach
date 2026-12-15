@@ -391,6 +391,8 @@ def collect_cacheable_phrases(
             ("重复一遍", "zh"),
             ("Cancelled.", "en"),
             ("已取消", "zh"),
+            ("Match reset.", "en"),
+            ("已重置对局", "zh"),
         ]
     )
 

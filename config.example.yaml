@@ -31,6 +31,8 @@ speech:
   cache_dir: cache/voices
   ptt_hotkey: v
   scout_hotkey: f8
+  reset_hotkey: f9
+  pause_hotkey: pause
 
 quick_response:
   enabled: true

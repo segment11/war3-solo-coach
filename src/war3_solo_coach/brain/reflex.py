@@ -54,7 +54,7 @@ class ReflexEngine:
                 f"GameState.player_race ({state.player_race!r}) does not match "
                 f"playbook race ({self.playbook.race!r})"
             )
-        if not state.in_game:
+        if not state.in_game or state.is_paused:
             return []
 
         created_at = max(0.0, float(now))

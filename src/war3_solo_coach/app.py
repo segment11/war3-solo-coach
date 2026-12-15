@@ -32,6 +32,7 @@ from war3_solo_coach.config import AppConfig, resolve_resource_path
 from war3_solo_coach.perception.activity import ActivityClassifier
 from war3_solo_coach.perception.hud import HUDParser
 from war3_solo_coach.perception.minimap import MinimapWatcher
+from war3_solo_coach.perception.pause import PauseDetector
 from war3_solo_coach.perception.smoother import StateSmoother
 from war3_solo_coach.state.knowledge import KnowledgeBase, load_knowledge
 from war3_solo_coach.state.models import (
@@ -155,6 +156,7 @@ class CoachApp:
         hotkey_listener: GlobalHotkeyListener | None = None,
         quick_response: QuickResponseController | None = None,
         speech_queue: SpeechQueue | None = None,
+        pause_detector: PauseDetector | None = None,
         enable_hotkeys: bool = False,
         enable_vlm: bool | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -210,6 +212,9 @@ class CoachApp:
         self.hud_parser = HUDParser(self.hud_profile)
         self.minimap_watcher = MinimapWatcher(map_profile=self.map_profile)
         self.activity_classifier = ActivityClassifier()
+        self.pause_detector: PauseDetector = (
+            pause_detector if pause_detector is not None else PauseDetector()
+        )
         self.smoother = StateSmoother(window=3)
         self.tracker = MatchTracker(
             player_race=self.playbook.race,
@@ -229,11 +234,15 @@ class CoachApp:
             self.quick_response,
             ptt_hotkey=config.speech.ptt_hotkey,
             scout_hotkey=config.speech.scout_hotkey,
+            reset_hotkey=config.speech.reset_hotkey,
+            pause_hotkey=config.speech.pause_hotkey,
             foreground_checker=self._is_foreground_active,
             on_quick_response=lambda ev: self._hotkey_queue.put(("quick_response", ev)),
             on_ptt_start=lambda: self._hotkey_queue.put(("ptt_start", None)),
             on_ptt_stop=lambda: self._hotkey_queue.put(("ptt_stop", None)),
             on_scout=lambda: self._hotkey_queue.put(("scout", None)),
+            on_reset=lambda: self._hotkey_queue.put(("reset", None)),
+            on_pause_toggle=lambda: self._hotkey_queue.put(("pause_toggle", None)),
             clock_ms=lambda: float(self._clock()) * 1000.0,
         )
         self.hotkey_listener: GlobalHotkeyListener | None = hotkey_listener
@@ -367,6 +376,14 @@ class CoachApp:
         """Thread-safely queue a manual scout hotkey event."""
         self._hotkey_queue.put(("scout", None))
 
+    def enqueue_reset(self) -> None:
+        """Thread-safely queue a manual match reset hotkey event."""
+        self._hotkey_queue.put(("reset", None))
+
+    def enqueue_pause_toggle(self) -> None:
+        """Thread-safely queue a manual pause/resume toggle hotkey event."""
+        self._hotkey_queue.put(("pause_toggle", None))
+
     async def __aenter__(self) -> CoachApp:
         return self
 
@@ -422,6 +439,8 @@ class CoachApp:
         self.reflex.reset()
         self.speech_queue.reset()
         self.activity_classifier.reset()
+        self.pause_detector.reset()
+        self.smoother.reset()
         self.hotkey_bridge.reset()
         if self.strategist is not None:
             self.strategist.reset()
@@ -756,15 +775,57 @@ class CoachApp:
         now_s: float,
         wall_now: float,
         emitted_alerts: list[VoiceAlert],
-    ) -> GameState:
+        pre_drained: list[tuple[str, Any]] | None = None,
+    ) -> tuple[GameState, bool]:
         self.hotkey_bridge.set_match_elapsed(now_s)
         self.hotkey_bridge.poll(now_ms=wall_now * 1000.0)
 
+        events_to_process: list[tuple[str, Any]] = list(pre_drained) if pre_drained else []
         while True:
             try:
-                kind, payload = self._hotkey_queue.get_nowait()
+                events_to_process.append(self._hotkey_queue.get_nowait())
             except queue.Empty:
                 break
+
+        did_reset = False
+        for kind, payload in events_to_process:
+            if kind == "reset":
+                self._finish_active_session(result="manual_reset")
+                self.tracker.reset()
+                self._reset_match_state()
+                emitted_alerts.clear()
+                did_reset = True
+                now_s = 0.0
+                state = state.model_copy(
+                    update={
+                        "elapsed_seconds": 0.0,
+                        "is_paused": False,
+                        "opponent_posture": OpponentPosture.UNKNOWN,
+                        "enemy_race": None,
+                    }
+                )
+                reset_alert = VoiceAlert(
+                    rule_id="sys:match_reset",
+                    priority=AlertPriority.PTT_ANSWER,
+                    text_en="Match reset.",
+                    text_zh="已重置对局",
+                    created_at=0.0,
+                    cooldown_seconds=0.0,
+                    cacheable=True,
+                )
+                if self.speech_queue.enqueue(reset_alert, now=0.0):
+                    emitted_alerts.append(reset_alert)
+                continue
+
+            if kind == "pause_toggle":
+                if (
+                    state.in_game
+                    or self.tracker.match_start_ts is not None
+                    or self.pause_detector.is_paused
+                ):
+                    self.pause_detector.toggle_manual_pause()
+                    state = state.model_copy(update={"is_paused": self.pause_detector.is_paused})
+                continue
 
             if kind == "quick_response" and isinstance(payload, QuickResponseEvent):
                 event: QuickResponseEvent = payload
@@ -870,7 +931,7 @@ class CoachApp:
                 if wav_bytes:
                     self._schedule_ptt(wav_bytes, state, frame, now_s=now_s)
 
-        return state
+        return state, did_reset
 
     async def process_frame(
         self,
@@ -899,10 +960,18 @@ class CoachApp:
             if "viewport" in self.hud_profile.rois
             else frame
         )
-        if elapsed_s is not None:
-            elapsed_hint = max(0.0, float(elapsed_s))
+        if self.tracker.is_paused:
+            elapsed_hint = self.tracker.elapsed_seconds
         elif self.tracker.match_start_ts is not None:
-            elapsed_hint = max(0.0, wall_now - self.tracker.match_start_ts)
+            elapsed_hint = max(
+                0.0,
+                wall_now
+                - self.tracker.match_start_ts
+                - self.tracker._paused_seconds
+                + self.tracker._clock_offset_seconds,
+            )
+        elif elapsed_s is not None:
+            elapsed_hint = max(0.0, float(elapsed_s))
         else:
             elapsed_hint = 0.0
 
@@ -928,11 +997,42 @@ class CoachApp:
         if elapsed_s is not None and smoothed_state.in_game and self.tracker.match_start_ts is None:
             self.tracker.match_start_ts = 0.0
 
-        prev_had_match = self.tracker.match_start_ts is not None
+        # Apply any queued manual pause toggles before running PauseDetector on this frame
+        deferred_hotkeys: list[tuple[str, Any]] = []
+        while True:
+            try:
+                ev_kind, ev_payload = self._hotkey_queue.get_nowait()
+            except queue.Empty:
+                break
+            if ev_kind == "pause_toggle":
+                if (
+                    smoothed_state.in_game
+                    or self.tracker.match_start_ts is not None
+                    or self.pause_detector.is_paused
+                ):
+                    self.pause_detector.toggle_manual_pause()
+            else:
+                deferred_hotkeys.append((ev_kind, ev_payload))
+
+        pause_obs = self.pause_detector.update(
+            viewport_crop,
+            minimap_crop,
+            now=wall_now,
+            in_game=smoothed_state.in_game,
+            elapsed_seconds=elapsed_hint,
+            gold=raw_state.gold,
+            lumber=raw_state.lumber,
+            food_used=raw_state.food_used,
+        )
+
+        prev_reset_count = self.tracker.reset_count
         state = self.tracker.update(
             smoothed_state,
             now=wall_now,
             minimap_analysis=minimap_analysis,
+            is_paused=pause_obs.is_paused,
+            pause_backdate_seconds=pause_obs.backdate_seconds if pause_obs.just_paused else 0.0,
+            day_night_phase=hud_result.day_night_phase,
         )
 
         self._frames_processed += 1
@@ -940,7 +1040,7 @@ class CoachApp:
         self._last_state = state
 
         # Match lifecycle transitions & SQLite session management
-        if prev_had_match and self.tracker.match_start_ts is None:
+        if self.tracker.reset_count != prev_reset_count:
             self._finish_active_session(result="ended")
             self._reset_match_state()
 
@@ -981,31 +1081,38 @@ class CoachApp:
             emitted_alerts.extend(self._pending_vlm_alerts)
             self._pending_vlm_alerts.clear()
 
-        # 3. Drain queued hotkey / Quick-Response / PTT events
-        state = self._handle_hotkey_events(
+        # 3. Drain queued hotkey / Quick-Response / PTT / Reset events
+        state, did_reset = self._handle_hotkey_events(
             state,
             frame,
             now_s=now_s,
             wall_now=wall_now,
             emitted_alerts=emitted_alerts,
+            pre_drained=deferred_hotkeys,
         )
+        if did_reset:
+            now_s = 0.0
+            self._last_match_elapsed = 0.0
         self._last_state = state
 
-        # 4. Tier 1 deterministic ReflexEngine
-        reflex_alerts = self.reflex.evaluate(state, now=now_s)
-        for alert in reflex_alerts:
-            if self.speech_queue.enqueue(alert, now=now_s):
-                emitted_alerts.append(alert)
-                if alert.is_question:
-                    self._open_question_window(
-                        alert.question_id or alert.rule_id,
-                        default_assumption=alert.default_assumption or "standard",
-                    )
-                    self._last_question_alert = alert
+        # 4. Tier 1 deterministic ReflexEngine (suppressed while paused or immediately after reset)
+        if not did_reset and not state.is_paused:
+            reflex_alerts = self.reflex.evaluate(state, now=now_s)
+            for alert in reflex_alerts:
+                if self.speech_queue.enqueue(alert, now=now_s):
+                    emitted_alerts.append(alert)
+                    if alert.is_question:
+                        self._open_question_window(
+                            alert.question_id or alert.rule_id,
+                            default_assumption=alert.default_assumption or "standard",
+                        )
+                        self._last_question_alert = alert
 
-        # 5. Tier 2 Auto-Scout & Periodic VLM triggers (non-blocking)
+        # 5. Tier 2 Auto-Scout & Periodic VLM triggers (non-blocking; suppressed while paused)
         if (
-            self.vlm_enabled
+            not did_reset
+            and not state.is_paused
+            and self.vlm_enabled
             and self.strategist is not None
             and state.in_game
             and not self._is_vlm_in_flight()
@@ -1127,6 +1234,13 @@ class CoachApp:
                     self.mic_recorder.stop()
                 except Exception as exc:
                     logger.debug("Ignoring error stopping mic_recorder during idle: %s", exc)
+            elif kind == "reset":
+                self._finish_active_session(result="manual_reset")
+                self.tracker.reset()
+                self._reset_match_state()
+            elif kind == "pause_toggle":
+                if self.tracker.match_start_ts is not None or self.pause_detector.is_paused:
+                    self.pause_detector.toggle_manual_pause()
 
     async def run_live(
         self,
@@ -1168,6 +1282,7 @@ class CoachApp:
                 frame = self.frame_source.grab()
 
                 if frame is None:
+                    self.tracker.notify_capture_gap()
                     self._drain_idle_hotkey_events(wall_now=tick_start)
                     if max_iterations is not None and iterations >= max_iterations:
                         break
