@@ -84,7 +84,8 @@ Choose your Tier 2 VLM provider:
 
 1. **Display Mode:** Run Warcraft III in **Borderless Fullscreen** or **Windowed** mode (for Classic 1.26–1.28, add `-window` to your game shortcut). Exclusive fullscreen blocks desktop frame capture.
 2. **Ally Color Mode:** Press **`Alt+A`** in-game so your units/minimap appear in **teal/cyan** and enemy units appear in **red**.
-3. **HUD Profile:** Set `profile:` in `config.yaml` to match your game client & aspect ratio:
+3. **HUD Profile & Patch:** Set `profile:` and `patch:` in `config.yaml` to match your game client:
+   - `patch: "1.27"` (default — KK Platform Classic 1.27 rules: 37.5 lumber/min Wisps, 425g 2nd hero, `Reht` Hippogryph Taming, 1,096-game 1.27 NE tactics) or `patch: "2.0+"` (Reforged / W3Champions; also overridable via `--patch 1.27|2.0+`).
    - `profiles/classic_16x9.yaml` (Classic widescreen 16:9)
    - `profiles/classic_4x3.yaml` (Classic 4:3)
    - `profiles/reforged_16x9.yaml` (Warcraft III: Reforged 16:9)

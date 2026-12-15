@@ -1,4 +1,5 @@
 language: en                  # "en" or "zh"
+patch: "1.27"                 # "1.27" (KK Classic) or "2.0+" (Reforged / W3Champions)
 race: undead
 profile: profiles/classic_16x9.yaml
 playbook_dir: playbooks

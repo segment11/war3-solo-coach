@@ -51,6 +51,7 @@ def test_load_example_config_and_missing_env_returns_empty(monkeypatch):
     cfg = load_config(example_path)
     assert isinstance(cfg, AppConfig)
     assert cfg.language == "en"
+    assert cfg.patch == "1.27"
     assert cfg.race == "undead"
     assert cfg.vlm.provider == "openai_compat"
     assert cfg.vlm.resolve_api_key() == ""

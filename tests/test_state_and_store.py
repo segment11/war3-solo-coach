@@ -451,3 +451,15 @@ def test_session_store_fk_constraints_memory_db_limits_and_latest_dismiss(tmp_pa
         assert "idx_match_events_session" in index_names
     finally:
         conn.close()
+
+
+def test_knowledge_base_includes_patch_127_delta_and_empirical_ne_rules() -> None:
+    kb = load_knowledge(Path(__file__).resolve().parent.parent / "knowledge" / "war3-solo-coach.md")
+    rendered = kb.render_prompt("live")
+    assert "37.5 木/分" in rendered
+    assert "425 金 / 100 木" in rendered
+    assert "Reht" in rendered
+    assert "1,096 局" in rendered
+    assert "被一本塔 Rush" in rendered
+    assert "雇佣兵营地使用铁律" in rendered
+    assert "Echo Isles (EI)" in rendered

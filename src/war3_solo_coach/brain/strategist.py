@@ -257,6 +257,7 @@ class StrategistClient:
         playbook: RacePlaybook,
         *,
         language: Literal["en", "zh"] = "en",
+        patch: Literal["1.27", "2.0+"] = "1.27",
         knowledge: KnowledgeBase | None = None,
         jpeg_max_width: int = 768,
         jpeg_quality: int = 70,
@@ -273,6 +274,7 @@ class StrategistClient:
         self.vlm_config = vlm_config
         self.playbook = playbook
         self.language: Literal["en", "zh"] = language
+        self.patch: Literal["1.27", "2.0+"] = patch
         self.knowledge = knowledge
         self.jpeg_max_width = jpeg_max_width
         self.jpeg_quality = jpeg_quality
@@ -361,6 +363,7 @@ class StrategistClient:
                 '  "memory_note": string | null\n'
                 "}\n"
                 f"Rules:\n"
+                f"- Active Warcraft III patch: {self.patch}. Strictly follow {self.patch} unit costs, tech prerequisites, and balance rules.\n"
                 f"- {length_rule}\n"
                 "- Set `speak` to false if no high-value tactical/strategic callout is needed right now.\n"
                 "- Never interrupt active micro battles (`activity == in_battle`) unless critical (`priority == high`) or answering `trigger_reason == ptt`.\n"
@@ -414,6 +417,7 @@ class StrategistClient:
         ]
 
         state_summary: dict[str, Any] = {
+            "patch": self.patch,
             "elapsed_s": round(state.elapsed_seconds, 1),
             "phase": state.phase,
             "is_night": state.is_night,

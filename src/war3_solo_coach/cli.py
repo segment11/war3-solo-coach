@@ -69,6 +69,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override configured player race.",
     )
+    run_p.add_argument(
+        "--patch",
+        choices=["1.27", "2.0+"],
+        default=None,
+        help="Override configured Warcraft III patch ('1.27' for KK Classic or '2.0+' for Reforged/W3C).",
+    )
 
     # ------------------------------------------------------------------
     # replay: Offline image-dir or video runner
@@ -110,6 +116,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=list(PLAYABLE_RACES),
         default=None,
         help="Override configured player race.",
+    )
+    replay_p.add_argument(
+        "--patch",
+        choices=["1.27", "2.0+"],
+        default=None,
+        help="Override configured Warcraft III patch ('1.27' or '2.0+').",
     )
     replay_p.add_argument(
         "--fps",
@@ -276,12 +288,15 @@ def _apply_common_overrides(
     no_vlm: bool = False,
     tts_engine: Literal["edge", "pyttsx3", "console"] | None = None,
     race: str | None = None,
+    patch: Literal["1.27", "2.0+"] | None = None,
 ) -> AppConfig:
     updates: dict[str, object] = {}
     if map_path is not None:
         updates["map_profile"] = str(map_path)
     if race is not None:
         updates["race"] = race
+    if patch is not None:
+        updates["patch"] = patch
     if no_vlm:
         updates["vlm"] = cfg.vlm.model_copy(update={"enabled": False})
     if tts_engine is not None:
@@ -321,6 +336,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         no_vlm=args.no_vlm,
         tts_engine=args.tts,
         race=args.race,
+        patch=args.patch,
     )
     try:
         summary = asyncio.run(
@@ -382,6 +398,7 @@ def _cmd_replay(args: argparse.Namespace) -> int:
         no_vlm=args.no_vlm,
         tts_engine=args.tts,
         race=args.race,
+        patch=args.patch,
     )
 
     try:

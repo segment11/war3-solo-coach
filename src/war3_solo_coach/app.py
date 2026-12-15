@@ -207,7 +207,7 @@ class CoachApp:
                 Path(config.playbook_dir) / race_file,
                 base_dir=self.base_dir,
             )
-            self.playbook = load_playbook(playbook_path)
+            self.playbook = load_playbook(playbook_path).for_patch(config.patch)
 
         if knowledge is not None:
             self.knowledge: KnowledgeBase | None = knowledge
@@ -295,6 +295,7 @@ class CoachApp:
                     config.vlm,
                     self.playbook,
                     language=config.language,
+                    patch=config.patch,
                     knowledge=self.knowledge,
                     jpeg_max_width=config.capture.jpeg_max_width,
                     jpeg_quality=config.capture.jpeg_quality,

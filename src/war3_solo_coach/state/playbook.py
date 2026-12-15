@@ -32,6 +32,14 @@ class PlaybookCheckpoint(BaseModel):
         return self
 
 
+class PlaybookPatchOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    lumber_rate_per_worker: float | None = Field(default=None, gt=0.0, allow_inf_nan=False)
+    min_lumber_rate_pre_t3: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    strategist_summary_suffix: str | None = None
+
+
 class RacePlaybook(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -48,6 +56,7 @@ class RacePlaybook(BaseModel):
     strategist_summary: str = Field(min_length=1)
     matchups: dict[str, str] = Field(default_factory=dict)
     checkpoints: list[PlaybookCheckpoint] = Field(default_factory=list)
+    patch_overrides: dict[str, PlaybookPatchOverride] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _validate_playbook(self) -> RacePlaybook:
@@ -64,6 +73,23 @@ class RacePlaybook(BaseModel):
                 raise ValueError(f"Duplicate checkpoint id {cp.id!r} in playbook {self.name!r}")
             seen_ids.add(cp.id)
         return self
+
+    def for_patch(self, patch: str) -> RacePlaybook:
+        """Return a copy with patch-specific overrides (e.g. '1.27' vs '2.0+') applied."""
+        key = patch.strip()
+        override = self.patch_overrides.get(key)
+        if override is None:
+            return self
+        updates: dict[str, object] = {}
+        if override.lumber_rate_per_worker is not None:
+            updates["lumber_rate_per_worker"] = override.lumber_rate_per_worker
+        if override.min_lumber_rate_pre_t3 is not None:
+            updates["min_lumber_rate_pre_t3"] = override.min_lumber_rate_pre_t3
+        if override.strategist_summary_suffix and override.strategist_summary_suffix.strip():
+            updates["strategist_summary"] = (
+                f"{self.strategist_summary.strip()}\n\n{override.strategist_summary_suffix.strip()}"
+            )
+        return self.model_copy(update=updates) if updates else self
 
     def matchup_hint(self, enemy_race: str | None) -> str:
         if not enemy_race:

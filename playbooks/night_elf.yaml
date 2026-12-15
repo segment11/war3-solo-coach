@@ -82,3 +82,18 @@ checkpoints:
     window_seconds: 30.0
     text_en: Mix two tech units, avoid mono-composition
     text_zh: 保持双科技兵协同，禁单一兵种
+patch_overrides:
+  "1.27":
+    lumber_rate_per_worker: 37.5
+    min_lumber_rate_pre_t3: 165.0
+    strategist_summary_suffix: >
+      PATCH 1.27 OVERRIDES (KK Classic, verified on 1,096 NE 1v1 ladder games):
+      Each Wisp harvests 37.5 lumber/min (5 lumber / 8s). 2nd/3rd Altar hero costs 425g/100w;
+      Hippogryph Taming (Reht) MUST be researched; Upgrade Moon Glaive requires T3; Chimaera Roost
+      requires T3 + Ancient of Wind; Archer HP is 245; Mountain Giant is 425g/100w; Piercing deals
+      100% vs Heavy. Classic 1.27 meta favors DH (61%) / Warden (22%) openers; avoid mono T1
+      armies (Archer mass 29% WR, Huntress mass 34%, pure Dryad 31%, no-T2 23%) and push >=2 tech
+      unit types (Bear/Dryad 51%, Talons 50%, Air Faerie/Hippo 59%). Against T1 Tower Rush (30% WR),
+      never stay T1 (9%) or turtle with 3+ Protectors (0-33%) — tech to T2 + >=2 tech units (56-59%)
+      with at most 1 Protector. For Mercenary Camp, hire early (<03:00 = 65% WR) and buy >=2 mercs
+      (50-59% vs 1 merc 34%) or skip it completely (03:00-08:00 = 43-47%).

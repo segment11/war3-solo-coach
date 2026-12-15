@@ -8,6 +8,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+GamePatch = Literal["1.27", "2.0+"]
 QuickResponseSignalId = Literal["QR_5", "QR_6", "QR_7", "QR_A", "QR_S", "QR_D"]
 _REQUIRED_QR_SIGNALS: tuple[QuickResponseSignalId, ...] = (
     "QR_5",
@@ -127,6 +128,7 @@ class QuickResponseConfig(BaseModel):
 
 class AppConfig(BaseModel):
     language: Literal["en", "zh"] = "en"
+    patch: GamePatch = "1.27"
     race: str = "undead"
     profile: str = "profiles/classic_16x9.yaml"
     playbook_dir: str = "playbooks"

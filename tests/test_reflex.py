@@ -871,3 +871,18 @@ def test_playbook_validation_duplicates_bad_hold_window_and_not_in_game() -> Non
         )
 
 
+def test_night_elf_playbook_for_patch_127_vs_20_plus() -> None:
+    ne = load_playbook(Path(__file__).resolve().parent.parent / "playbooks" / "night_elf.yaml")
+    ne_20 = ne.for_patch("2.0+")
+    ne_127 = ne.for_patch("1.27")
+
+    assert ne_20.lumber_rate_per_worker == pytest.approx(40.0)
+    assert ne_20.min_lumber_rate_pre_t3 == pytest.approx(175.0)
+    assert ne_127.lumber_rate_per_worker == pytest.approx(37.5)
+    assert ne_127.min_lumber_rate_pre_t3 == pytest.approx(165.0)
+    assert "PATCH 1.27 OVERRIDES" in ne_127.strategist_summary
+    assert "Reht" in ne_127.strategist_summary
+    assert "425g/100w" in ne_127.strategist_summary
+    assert "PATCH 1.27 OVERRIDES" not in ne_20.strategist_summary
+
+

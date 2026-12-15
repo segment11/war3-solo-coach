@@ -981,3 +981,15 @@ async def test_advise_merges_vlm_extra_body_without_overwriting_model_or_message
         assert sent["temperature"] == 0.4
         assert sent["thinking"] == {"type": "disabled"}
         assert sent["reasoning_effort"] == "low"
+
+
+def test_strategist_includes_active_patch_in_system_prompt_and_state_summary() -> None:
+    playbook = load_playbook(REPO_ROOT / "playbooks" / "night_elf.yaml").for_patch("1.27")
+    cfg = VLMConfig(enabled=True, base_url="https://vlm.example.test/v1", api_key="k")
+    client = StrategistClient(cfg, playbook, language="zh", patch="1.27")
+
+    msgs = client.build_messages(_make_sample_state(), trigger_reason="periodic")
+    assert "Active Warcraft III patch: 1.27" in msgs[0]["content"]
+    assert "PATCH 1.27 OVERRIDES" in msgs[0]["content"]
+    payload = json.loads(msgs[1]["content"][0]["text"])
+    assert payload["patch"] == "1.27"
