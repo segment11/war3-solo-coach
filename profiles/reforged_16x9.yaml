@@ -1,0 +1,81 @@
+name: reforged_16x9
+rois:
+  # Top-right resource bar (Warcraft III: Reforged 16:9, e.g., 1920x1080)
+  gold:
+    x: 0.652
+    y: 0.006
+    w: 0.056
+    h: 0.025
+  lumber:
+    x: 0.724
+    y: 0.006
+    w: 0.056
+    h: 0.025
+  food:
+    x: 0.796
+    y: 0.006
+    w: 0.060
+    h: 0.025
+  upkeep:
+    x: 0.878
+    y: 0.006
+    w: 0.112
+    h: 0.025
+
+  # Top-center day/night clock orb
+  clock:
+    x: 0.476
+    y: 0.004
+    w: 0.048
+    h: 0.052
+
+  # Bottom-left minimap (square in pixel space on 16:9) and idle worker icon
+  minimap:
+    x: 0.010
+    y: 0.748
+    w: 0.135
+    h: 0.240
+  idle_worker:
+    x: 0.006
+    y: 0.682
+    w: 0.035
+    h: 0.052
+
+  # Top-left hero portrait HP/MP bars (slots 1-3)
+  hero_1_hp:
+    x: 0.007
+    y: 0.116
+    w: 0.035
+    h: 0.010
+  hero_1_mp:
+    x: 0.007
+    y: 0.128
+    w: 0.035
+    h: 0.010
+  hero_2_hp:
+    x: 0.007
+    y: 0.196
+    w: 0.035
+    h: 0.010
+  hero_2_mp:
+    x: 0.007
+    y: 0.208
+    w: 0.035
+    h: 0.010
+  hero_3_hp:
+    x: 0.007
+    y: 0.276
+    w: 0.035
+    h: 0.010
+  hero_3_mp:
+    x: 0.007
+    y: 0.288
+    w: 0.035
+    h: 0.010
+
+  # Main playable battlefield viewport
+  viewport:
+    x: 0.046
+    y: 0.034
+    w: 0.948
+    h: 0.706

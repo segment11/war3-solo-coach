@@ -1,0 +1,84 @@
+race: night_elf
+name: Night Elf 1v1 Posture-Aware Playbook (Patch 2.0.3+)
+supply_building_en: Moon Well
+supply_building_zh: 月亮井
+lumber_worker_en: Wisp
+lumber_worker_zh: 小精灵
+lumber_rate_per_worker: 40.0
+min_lumber_rate_pre_t3: 175.0
+hold_supply_on_fast_tech_food_max: 40
+hold_supply_window_s: [165.0, 340.0]
+strategist_summary: >
+  WC3 Patch 2.0.3+ Night Elf 1v1 playbook (verified on 27 replays). Each Wisp harvests
+  40 lumber/min (5 lumber / 7.5s). Altar hero starts <=01:15 (pops ~02:05) or Tavern hero
+  at 02:15. Core winning conditions: field >=2 tech unit types (e.g. Bears+Dryads or
+  Hippos+Faeries), never concede a free expansion advantage, and finish with Tree of Eternity
+  (330g/200w) or double Ancient of Wind. Against fast_tech, hold 3 Moon Wells (40 food) during
+  Tier 2 upgrade and delay Ancient of Wonders until ~04:40-04:55 (earlier only for KOG/Warden
+  Clarity or instant T2 Staff of Preservation). Against early_pressure, drop Shop at 02:00-02:20
+  (Dust/Clarity/Moonstone; Staff & Healing Potion unlock at T2), add Moon Wells, and build
+  Ancient Protector as needed. Bank 500-800g at 48-50/50 No Upkeep before breaking 50 food.
+matchups:
+  orc: >
+    NvO (6 games): Orc T2 (Stronghold) IQR 02:30-03:05 (median 02:47), Wind Riders ~07:10 or
+    Raiders ~06:59 (Ensnare ~06:05 ignores Spell Immunity). Never stay pure T2 Dryads — add
+    T3 Bears/Mountain Giants plus Ancient Protector to defend expansions.
+  human: >
+    NvH (6 games): Expansion timing decides the game (NE winning expo median 02:59 vs losing
+    07:03). Against HU fast expand, either match Tree of Life (340g/185w) at 02:50-03:30 with
+    Protector + Well or punish with summons/mercs. Complete multi-unit T3 army before HU Castle
+    (~10:46-11:45).
+  undead: >
+    NvU (7 games): Scout 02:10 Ghoul + Sacrificial Skull rush (57%, never naked expand; early
+    Shop + Protector) vs 02:44 T2 -> 05:25 T3 -> 06:51 Statues -> 08:10-09:00 Orb + Destroyers
+    (43%, counter with double AoW Hippogryphs ~06:35 + Faeries or T3 Bears/Dryads).
+  night_elf: >
+    NvN (8 games): Mirror winning medians: T2 03:02, Hunter's Hall 04:31, Shop 04:53, T3 06:03,
+    Ancient of Lore 06:04, Bears 08:10, Orb/Staff 09:20. On fast_tech hold 3 Wells (40 food)
+    and delay Shop until T2 approaches completion.
+checkpoints:
+  - id: ne_early_shop
+    trigger_seconds: 120.0
+    window_seconds: 25.0
+    skip_postures: [fast_tech]
+    text_en: Drop Ancient of Wonders for Dust and Clarity
+    text_zh: 早补奇迹古树买粉和小蓝
+  - id: ne_tier2_timing
+    trigger_seconds: 165.0
+    window_seconds: 30.0
+    skip_postures: [fast_expand]
+    text_en: Bank 320g 180w and start Tree of Ages
+    text_zh: 攒320金180木点二本远古之树
+  - id: ne_match_expand
+    trigger_seconds: 170.0
+    window_seconds: 35.0
+    postures: [fast_expand]
+    text_en: Match expansion now or push enemy expo
+    text_zh: 同步开分矿或强拆对手分矿
+  - id: ne_first_night_wells
+    trigger_seconds: 235.0
+    window_seconds: 25.0
+    text_en: First night soon, drain Wells and creep
+    text_zh: 首夜将至，用井水并借夜色练级
+  - id: ne_defensive_protector
+    trigger_seconds: 265.0
+    window_seconds: 30.0
+    postures: [early_pressure]
+    text_en: Add Ancient Protector and Well to hold
+    text_zh: 补远古守护者与月亮井稳守
+  - id: ne_fast_tech_shop
+    trigger_seconds: 280.0
+    window_seconds: 30.0
+    postures: [fast_tech]
+    text_en: Drop Ancient of Wonders for T2 Preservation Staff
+    text_zh: 补奇迹古树，二本完成秒买保存
+  - id: ne_tier3_and_lore
+    trigger_seconds: 350.0
+    window_seconds: 35.0
+    text_en: Start Tree of Eternity and double Lore
+    text_zh: 点三本永恒之树并落双知识古树
+  - id: ne_unit_synergy_check
+    trigger_seconds: 440.0
+    window_seconds: 30.0
+    text_en: Mix two tech units, avoid mono-composition
+    text_zh: 保持双科技兵协同，禁单一兵种

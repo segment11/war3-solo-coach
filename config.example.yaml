@@ -1,0 +1,52 @@
+language: en                  # "en" or "zh"
+race: undead
+profile: profiles/classic_16x9.yaml
+playbook_dir: playbooks
+log_dir: logs
+db_path: data/coach.db
+knowledge_path: knowledge/war3-solo-coach.md
+# map_profile: maps/last_refuge.yaml
+
+capture:
+  fps: 2.0
+  window_title_keywords: ["Warcraft III", "War3"]
+  jpeg_max_width: 768
+  jpeg_quality: 70
+
+vlm:
+  enabled: true
+  provider: openai_compat     # or "ollama"
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+  model: gemini-2.0-flash
+  api_key_env: WAR3_SOLO_COACH_API_KEY
+  periodic_interval_seconds: 25.0
+  min_match_seconds_for_periodic: 120.0
+  timeout_seconds: 6.0
+
+speech:
+  tts_engine: edge            # "edge", "pyttsx3", or "console"
+  voice_en: en-US-AriaNeural
+  voice_zh: zh-CN-XiaoxiaoNeural
+  ttl_seconds: 4.0
+  cache_dir: cache/voices
+  ptt_hotkey: v
+  scout_hotkey: f8
+
+quick_response:
+  enabled: true
+  double_tap_min_ms: 40
+  double_tap_max_ms: 260
+  micro_spam_settle_ms: 120   # rejects 3+ rapid taps on a/s/d
+  question_window_seconds: 8.0
+  mute_duration_seconds: 90.0
+  per_signal_cooldown_ms: 2000
+  ignore_with_modifiers: true
+  foreground_only: true
+  chat_pause: true
+  bindings:
+    QR_5: "5"
+    QR_6: "6"
+    QR_7: "7"
+    QR_A: "a"
+    QR_S: "s"
+    QR_D: "d"

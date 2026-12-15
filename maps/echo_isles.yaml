@@ -1,0 +1,75 @@
+map_name: EchoIsles
+# Canonical 1v1 minimap orientation: own_main at top-left, enemy_half at top-right.
+camps:
+  - camp_id: own_main_green_gnolls
+    tier: green
+    quadrant: own_main
+    x: 0.14
+    y: 0.34
+    radius: 0.045
+  - camp_id: own_main_green_murlocs
+    tier: green
+    quadrant: own_main
+    x: 0.28
+    y: 0.17
+    radius: 0.045
+  - camp_id: natural_goldmine_orange
+    tier: orange
+    quadrant: natural
+    x: 0.18
+    y: 0.52
+    radius: 0.050
+  - camp_id: natural_mercenary_orange
+    tier: orange
+    quadrant: natural
+    x: 0.34
+    y: 0.35
+    radius: 0.050
+  - camp_id: center_top_green_trolls
+    tier: green
+    quadrant: center
+    x: 0.50
+    y: 0.22
+    radius: 0.045
+  - camp_id: center_shop_orange
+    tier: orange
+    quadrant: center
+    x: 0.50
+    y: 0.62
+    radius: 0.050
+  - camp_id: center_red_island_sw
+    tier: red
+    quadrant: center
+    x: 0.22
+    y: 0.82
+    radius: 0.055
+  - camp_id: center_red_island_se
+    tier: red
+    quadrant: center
+    x: 0.78
+    y: 0.82
+    radius: 0.055
+  - camp_id: enemy_main_green_gnolls
+    tier: green
+    quadrant: enemy_half
+    x: 0.86
+    y: 0.34
+    radius: 0.045
+  - camp_id: enemy_main_green_murlocs
+    tier: green
+    quadrant: enemy_half
+    x: 0.72
+    y: 0.17
+    radius: 0.045
+  - camp_id: enemy_natural_goldmine_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.82
+    y: 0.52
+    radius: 0.050
+  - camp_id: enemy_mercenary_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.66
+    y: 0.35
+    radius: 0.050

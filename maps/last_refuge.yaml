@@ -1,0 +1,75 @@
+map_name: LastRefuge
+# Canonical 1v1 minimap orientation: own_main at top-left, enemy_half at bottom-right.
+camps:
+  - camp_id: own_main_green_trolls
+    tier: green
+    quadrant: own_main
+    x: 0.24
+    y: 0.16
+    radius: 0.045
+  - camp_id: own_main_green_ogres
+    tier: green
+    quadrant: own_main
+    x: 0.14
+    y: 0.28
+    radius: 0.045
+  - camp_id: natural_shop_green
+    tier: green
+    quadrant: natural
+    x: 0.30
+    y: 0.34
+    radius: 0.045
+  - camp_id: natural_goldmine_orange
+    tier: orange
+    quadrant: natural
+    x: 0.16
+    y: 0.45
+    radius: 0.050
+  - camp_id: natural_lab_orange
+    tier: orange
+    quadrant: natural
+    x: 0.37
+    y: 0.20
+    radius: 0.050
+  - camp_id: center_tavern_orange
+    tier: orange
+    quadrant: center
+    x: 0.50
+    y: 0.50
+    radius: 0.050
+  - camp_id: center_red_dragon_sw
+    tier: red
+    quadrant: center
+    x: 0.22
+    y: 0.76
+    radius: 0.055
+  - camp_id: center_red_dragon_ne
+    tier: red
+    quadrant: center
+    x: 0.78
+    y: 0.24
+    radius: 0.055
+  - camp_id: enemy_shop_green
+    tier: green
+    quadrant: enemy_half
+    x: 0.70
+    y: 0.66
+    radius: 0.045
+  - camp_id: enemy_natural_goldmine_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.84
+    y: 0.55
+    radius: 0.050
+  - camp_id: enemy_lab_orange
+    tier: orange
+    quadrant: enemy_half
+    x: 0.63
+    y: 0.80
+    radius: 0.050
+  - camp_id: enemy_main_green_trolls
+    tier: green
+    quadrant: enemy_half
+    x: 0.76
+    y: 0.84
+    radius: 0.045

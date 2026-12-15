@@ -1,0 +1,78 @@
+race: undead
+name: Undead 1v1 DK Fiend/Statue Tech Playbook (Patch 2.0.3+)
+supply_building_en: Ziggurat
+supply_building_zh: 通灵塔
+lumber_worker_en: Ghoul
+lumber_worker_zh: 食尸鬼
+lumber_rate_per_worker: 60.0
+min_lumber_rate_pre_t3: 110.0
+hold_supply_on_fast_tech_food_max: null
+hold_supply_window_s: [165.0, 340.0]
+strategist_summary: >
+  WC3 Patch 2.0.3+ Undead 1v1 playbook (verified on 32 replays). Each Ghoul harvests ~60
+  lumber/min (55-65/min depending on tree distance). Opening chain: Tomb of Relics <=01:25
+  (median 00:57), DK <=01:20 (median 01:10, pops ~02:05), Rod of Necromancy <=02:20 (median
+  02:09). Standard DK single-base tech: Halls of the Dead (320g/210w) ~02:45, Altar Lich
+  (400g/100w) <=06:00 (order ~05:10, pops ~06:05), Black Citadel (325g/230w) <=06:30 and
+  Slaughterhouse (140g/135w) <=06:40. Bank at 48-50/50 No Upkeep for Orb of Corruption (375g)
+  and Destroyer Form (75g/150w), and ALWAYS build a 5th Ziggurat (60 food) before morphing
+  Destroyers (+2 food per Statue -> Destroyer). Against early_pressure, upgrade Nerubian Tower
+  immediately; against fast_tech, drop Sacrificial Pit (usap) for Shade (ushd) vision.
+matchups:
+  human: >
+    UvH (17 games): Opening median 00:57 Tomb / 01:09 DK / 02:07 Rod. Against HU towered fast
+    expand on DK single-base tech, avoid suiciding into towers — hit 02:45 T2 -> 05:10 Lich ->
+    05:53 T3 -> 08:36 Orb + 08:50 Destroyers timing push (unless playing CL/DL fast expand).
+  orc: >
+    UvO (4 games): Against FS+HH early pressure upgrade Nerubian Tower at ~02:26 (p25 02:17)
+    and guard Acolytes tightly; keep T2 on time (02:49-03:16) into Fiends, Statues, and Orb.
+  night_elf: >
+    UvN (7 games): Against Huntress/AoW pressure build Nerubian Tower (~03:50) and early Dust
+    (~02:11). Against naked NE expansion, punish with 01:08 Ghoul + 02:10 Sacrificial Skull +
+    Rod push or hit sharp T3 Orb + Destroyer timing.
+  undead: >
+    UvU (4 games): Mirror favors fast_tech; stay sharp on 02:44 T2 -> 05:30 T3 -> Statues and
+    Destroyers, and drop Sacrificial Pit (usap) for Shade (ushd) army tracking.
+checkpoints:
+  - id: ud_opening_shop_rod
+    trigger_seconds: 55.0
+    window_seconds: 25.0
+    text_en: Drop Tomb of Relics for Rod timing
+    text_zh: 放遗物之墓，确保DK出炉买骷髅棒
+  - id: ud_rod_creep
+    trigger_seconds: 120.0
+    window_seconds: 25.0
+    text_en: Buy Rod of Necromancy and creep
+    text_zh: 买骷髅棒招骷髅抗怪开练
+  - id: ud_defensive_nerubian
+    trigger_seconds: 135.0
+    window_seconds: 30.0
+    postures: [early_pressure]
+    text_en: Upgrade Nerubian Tower to guard Acolytes
+    text_zh: 立刻升冰塔护侍僧并封路口
+  - id: ud_tier2_halls
+    trigger_seconds: 160.0
+    window_seconds: 25.0
+    text_en: Bank 320g 210w and start Halls
+    text_zh: 攒320金210木点二本死亡大厅
+  - id: ud_second_hero_lich
+    trigger_seconds: 305.0
+    window_seconds: 30.0
+    text_en: Keep 400g 100w and train Lich
+    text_zh: 留400金100木二本秒招巫妖
+  - id: ud_tier3_and_slaughterhouse
+    trigger_seconds: 330.0
+    window_seconds: 35.0
+    text_en: Start Black Citadel and Slaughterhouse
+    text_zh: 点三本黑色城堡并落屠宰场
+  - id: ud_shade_scout
+    trigger_seconds: 465.0
+    window_seconds: 30.0
+    postures: [fast_tech, standard, unknown]
+    text_en: Build Sacrificial Pit for Shade scouting
+    text_zh: 造牺牲深渊转阴影盯紧主力
+  - id: ud_orb_timing
+    trigger_seconds: 495.0
+    window_seconds: 30.0
+    text_en: Buy Orb of Corruption and Destroyer Form
+    text_zh: 买腐蚀之球并升毁灭打强势期
