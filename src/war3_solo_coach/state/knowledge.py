@@ -1,15 +1,67 @@
 from __future__ import annotations
 
-import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+import logging
 from pathlib import Path
+import re
+import stat
 from typing import Literal
 
 from pydantic import BaseModel
 
+from war3_solo_coach.config import ExternalReferenceConfig, resolve_resource_path
+
+logger = logging.getLogger(__name__)
+
 _TAGGED_HEADING_RE = re.compile(r"^##\s+\[(prompt|review|meta)\]\s+(.+?)\s*$", re.IGNORECASE)
 _UNTAGGED_H2_RE = re.compile(r"^##\s+(?!#)")
+_EXTERNAL_TAGGED_H2_RE = re.compile(
+    r"^##\s+\[(prompt|review|meta)\](?:\s+(.*?))?\s*$",
+    re.IGNORECASE,
+)
+_EXTERNAL_TAGGED_H3_RE = re.compile(
+    r"^###\s+\[(prompt|review|meta)\](?:\s+(.*?))?\s*$",
+    re.IGNORECASE,
+)
+_EXTERNAL_H1_RE = re.compile(r"^#\s+(?!#)")
+_EXTERNAL_H2_RE = re.compile(r"^##\s+(?!#)(.+?)\s*$")
+_EXTERNAL_H3_RE = re.compile(r"^###\s+(?!#)(.+?)\s*$")
 _HORIZONTAL_RULE_RE = re.compile(r"^\s*-{3,}\s*$")
 _FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+_EXTERNAL_REFERENCES_HEADER = (
+    "# Supplemental External References "
+    "(Read-Only; Live Coach & Net-Cost Rules Above Take Precedence)"
+)
+_TRUNCATION_SUFFIX = "\n... [truncated]"
+
+_MATCHUP_RACE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "human": (
+        re.compile(r"对人族"),
+        re.compile(r"(?<![a-z0-9_])vs\.?\s*hu(?![a-z0-9_])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])vs\.?\s*human(?![a-z0-9_])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])nvh(?![a-z0-9_])", re.IGNORECASE),
+    ),
+    "orc": (
+        re.compile(r"对兽族"),
+        re.compile(r"(?<![a-z0-9_])vs\.?\s*orc(?![a-z0-9_])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])nvo(?![a-z0-9_])", re.IGNORECASE),
+    ),
+    "undead": (
+        re.compile(r"对不死"),
+        re.compile(r"(?<![a-z0-9_])vs\.?\s*ud(?![a-z0-9_])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])vs\.?\s*undead(?![a-z0-9_])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])nvu(?![a-z0-9_])", re.IGNORECASE),
+    ),
+    "night_elf": (
+        re.compile(r"内战"),
+        re.compile(r"(?<![a-z0-9_])vs\.?\s*ne(?![a-z0-9_])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])vs\.?\s*night[\s_-]+elf(?![a-z0-9_])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])nvn(?![a-z0-9_])", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])mirror(?![a-z0-9_])", re.IGNORECASE),
+    ),
+}
 
 _TAG_LOOKUP: dict[str, Literal["prompt", "review", "meta"]] = {
     "prompt": "prompt",
@@ -124,3 +176,297 @@ def load_knowledge(path: str | Path = "knowledge/war3-solo-coach.md") -> Knowled
         raise ValueError(f"Knowledge file has no non-empty [prompt] sections: {file_path}")
 
     return KnowledgeBase(path=str(file_path), sections=sections)
+
+
+class ExternalMarkdownSection(BaseModel):
+    level: Literal[2, 3]
+    title: str
+    parent_title: str | None = None
+    body: str = ""
+
+
+@dataclass(frozen=True)
+class _CachedExternalReference:
+    resolved_path: Path
+    st_mtime_ns: int
+    st_size: int
+    sections: tuple[ExternalMarkdownSection, ...]
+
+
+def _normalize_enemy_race(enemy_race: str | None) -> str | None:
+    if not enemy_race:
+        return None
+    normalized = re.sub(r"[\s\-]+", "_", enemy_race.strip().lower())
+    return normalized if normalized in _MATCHUP_RACE_PATTERNS else None
+
+
+def _detect_matchup_races(text: str) -> set[str]:
+    if not text:
+        return set()
+    races: set[str] = set()
+    for race, patterns in _MATCHUP_RACE_PATTERNS.items():
+        if any(pattern.search(text) for pattern in patterns):
+            races.add(race)
+    return races
+
+
+def _truncate_text(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    if max_chars <= len(_TRUNCATION_SUFFIX):
+        return text[:max_chars]
+    budget = max_chars - len(_TRUNCATION_SUFFIX)
+    candidate = text[:budget]
+    nl_idx = candidate.rfind("\n")
+    if nl_idx > 0 and candidate[:nl_idx].strip():
+        candidate = candidate[:nl_idx]
+    candidate = candidate.rstrip()
+    return f"{candidate}{_TRUNCATION_SUFFIX}"
+
+
+def parse_external_markdown(raw_text: str) -> list[ExternalMarkdownSection]:
+    """Parse external Markdown into ##/### sections, ignoring code fences and [review]/[meta]."""
+    sections: list[ExternalMarkdownSection] = []
+    current_level: Literal[2, 3] | None = None
+    current_title: str | None = None
+    current_tag: Literal["prompt", "review", "meta"] | None = None
+    current_h2_title: str | None = None
+    current_h2_tag: Literal["prompt", "review", "meta"] | None = None
+    current_lines: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+
+    def _flush() -> None:
+        if current_level is None or not current_title:
+            return
+        if current_tag in ("review", "meta"):
+            return
+        if current_level == 3 and current_h2_tag in ("review", "meta"):
+            return
+        sections.append(
+            ExternalMarkdownSection(
+                level=current_level,
+                title=current_title,
+                parent_title=current_h2_title if current_level == 3 else None,
+                body=_clean_section_body(current_lines),
+            )
+        )
+
+    for line in raw_text.splitlines():
+        if fence_char is not None:
+            if re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}}\s*$", line):
+                fence_char = None
+                fence_len = 0
+            if current_level is not None:
+                current_lines.append(line)
+            continue
+
+        fence_match = _FENCE_OPEN_RE.match(line)
+        if fence_match:
+            marker, info = fence_match.group(1), fence_match.group(2)
+            if marker[0] != "`" or "`" not in info:
+                fence_char = marker[0]
+                fence_len = len(marker)
+                if current_level is not None:
+                    current_lines.append(line)
+                continue
+
+        if _EXTERNAL_H1_RE.match(line):
+            _flush()
+            current_level = None
+            current_title = None
+            current_tag = None
+            current_h2_title = None
+            current_h2_tag = None
+            current_lines = []
+            continue
+
+        h2_match = _EXTERNAL_H2_RE.match(line)
+        if h2_match:
+            _flush()
+            tagged_h2 = _EXTERNAL_TAGGED_H2_RE.match(line)
+            if tagged_h2:
+                tag = _TAG_LOOKUP[tagged_h2.group(1).lower()]
+                title = (tagged_h2.group(2) or "").strip()
+            else:
+                tag = None
+                title = h2_match.group(1).strip()
+            current_level = 2
+            current_title = title
+            current_tag = tag
+            current_h2_title = title if title else None
+            current_h2_tag = tag
+            current_lines = []
+            continue
+
+        h3_match = _EXTERNAL_H3_RE.match(line)
+        if h3_match:
+            _flush()
+            tagged_h3 = _EXTERNAL_TAGGED_H3_RE.match(line)
+            if tagged_h3:
+                tag = _TAG_LOOKUP[tagged_h3.group(1).lower()]
+                title = (tagged_h3.group(2) or "").strip()
+            else:
+                tag = None
+                title = h3_match.group(1).strip()
+            current_level = 3
+            current_title = title
+            current_tag = tag
+            current_lines = []
+            continue
+
+        if current_level is not None:
+            current_lines.append(line)
+
+    _flush()
+    return sections
+
+
+class ExternalReferenceLoader:
+    """Dynamically loads external Markdown references with mtime hot-reload, filtering, and matchup pruning."""
+
+    def __init__(
+        self,
+        references: Sequence[ExternalReferenceConfig],
+        *,
+        base_dir: Path | None = None,
+    ) -> None:
+        self.references: tuple[ExternalReferenceConfig, ...] = tuple(references)
+        self.base_dir: Path | None = Path(base_dir).expanduser() if base_dir is not None else None
+        self._resolved_paths: tuple[Path, ...] = tuple(
+            resolve_resource_path(ref.path, base_dir=self.base_dir) for ref in self.references
+        )
+        self._cache: dict[int, _CachedExternalReference] = {}
+        self._warned_paths: set[Path] = set()
+
+    @property
+    def resolved_paths(self) -> tuple[Path, ...]:
+        return self._resolved_paths
+
+    def _warn_once(self, path: Path, reason: str) -> None:
+        if path not in self._warned_paths:
+            logger.warning("Skipping external reference %s: %s", path, reason)
+            self._warned_paths.add(path)
+
+    def _load_sections(self, index: int) -> tuple[ExternalMarkdownSection, ...] | None:
+        resolved_path = self._resolved_paths[index]
+        try:
+            st = resolved_path.stat()
+        except OSError as exc:
+            self._cache.pop(index, None)
+            self._warn_once(resolved_path, exc.strerror or str(exc))
+            return None
+
+        if not stat.S_ISREG(st.st_mode):
+            self._cache.pop(index, None)
+            self._warn_once(resolved_path, "path is not a regular file")
+            return None
+
+        cached = self._cache.get(index)
+        if (
+            cached is not None
+            and cached.resolved_path == resolved_path
+            and cached.st_mtime_ns == st.st_mtime_ns
+            and cached.st_size == st.st_size
+        ):
+            return cached.sections
+
+        try:
+            raw_text = resolved_path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            self._cache.pop(index, None)
+            self._warn_once(resolved_path, f"{type(exc).__name__}: {exc}")
+            return None
+
+        parsed = tuple(parse_external_markdown(raw_text))
+        self._cache[index] = _CachedExternalReference(
+            resolved_path=resolved_path,
+            st_mtime_ns=st.st_mtime_ns,
+            st_size=st.st_size,
+            sections=parsed,
+        )
+        self._warned_paths.discard(resolved_path)
+        return parsed
+
+    @staticmethod
+    def _filter_and_render(
+        ref: ExternalReferenceConfig,
+        sections: Sequence[ExternalMarkdownSection],
+        enemy_race: str | None,
+    ) -> str:
+        include_needles = [needle.strip().lower() for needle in ref.include_sections if needle.strip()]
+        exclude_needles = [needle.strip().lower() for needle in ref.exclude_sections if needle.strip()]
+
+        selected: list[ExternalMarkdownSection] = []
+        for section in sections:
+            title_lower = section.title.lower()
+            parent_lower = section.parent_title.lower() if section.parent_title else ""
+
+            if include_needles:
+                title_hit = any(needle in title_lower for needle in include_needles)
+                parent_hit = (
+                    section.level == 3
+                    and bool(parent_lower)
+                    and any(needle in parent_lower for needle in include_needles)
+                )
+                if not (title_hit or parent_hit):
+                    continue
+
+            if exclude_needles:
+                if any(needle in title_lower for needle in exclude_needles):
+                    continue
+                if parent_lower and any(needle in parent_lower for needle in exclude_needles):
+                    continue
+
+            if ref.matchup_aware and enemy_race is not None:
+                matched_races = _detect_matchup_races(section.title)
+                if section.parent_title:
+                    matched_races |= _detect_matchup_races(section.parent_title)
+                if matched_races and enemy_race not in matched_races:
+                    continue
+
+            selected.append(section)
+
+        blocks: list[str] = []
+        for idx, section in enumerate(selected):
+            body = section.body.strip()
+            if section.level == 2:
+                if body:
+                    blocks.append(f"## {section.title}\n\n{body}")
+                else:
+                    has_child = False
+                    for nxt in selected[idx + 1 :]:
+                        if nxt.level == 2:
+                            break
+                        if nxt.parent_title == section.title and nxt.body.strip():
+                            has_child = True
+                            break
+                    if has_child:
+                        blocks.append(f"## {section.title}")
+            else:
+                if body:
+                    blocks.append(f"### {section.title}\n\n{body}")
+
+        rendered = "\n\n".join(blocks).strip()
+        if not rendered:
+            return ""
+        return _truncate_text(rendered, ref.max_chars)
+
+    def render_for_match(self, enemy_race: str | None = None) -> str:
+        """Render all configured external references for the current match (with mtime hot-reload)."""
+        if not self.references:
+            return ""
+
+        normalized_enemy_race = _normalize_enemy_race(enemy_race)
+        rendered_parts: list[str] = []
+        for idx, ref in enumerate(self.references):
+            sections = self._load_sections(idx)
+            if not sections:
+                continue
+            rendered = self._filter_and_render(ref, sections, normalized_enemy_race)
+            if rendered:
+                rendered_parts.append(rendered)
+
+        if not rendered_parts:
+            return ""
+        return f"{_EXTERNAL_REFERENCES_HEADER}\n\n" + "\n\n".join(rendered_parts)

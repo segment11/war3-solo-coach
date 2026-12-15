@@ -15,7 +15,7 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from war3_solo_coach.config import VLMConfig
-from war3_solo_coach.state.knowledge import KnowledgeBase
+from war3_solo_coach.state.knowledge import ExternalReferenceLoader, KnowledgeBase
 from war3_solo_coach.state.models import (
     ActivityState,
     AlertPriority,
@@ -259,6 +259,7 @@ class StrategistClient:
         language: Literal["en", "zh"] = "en",
         patch: Literal["1.27", "2.0+"] = "1.27",
         knowledge: KnowledgeBase | None = None,
+        external_refs: ExternalReferenceLoader | None = None,
         jpeg_max_width: int = 768,
         jpeg_quality: int = 70,
         max_memory_notes: int = 5,
@@ -276,6 +277,7 @@ class StrategistClient:
         self.language: Literal["en", "zh"] = language
         self.patch: Literal["1.27", "2.0+"] = patch
         self.knowledge = knowledge
+        self.external_refs = external_refs
         self.jpeg_max_width = jpeg_max_width
         self.jpeg_quality = jpeg_quality
         self.max_memory_notes = max_memory_notes
@@ -385,6 +387,11 @@ class StrategistClient:
         if hint:
             playbook_lines.append(f"Matchup hint vs {effective_enemy_race}: {hint.strip()}")
         sections.append("\n\n".join(playbook_lines))
+
+        if self.external_refs is not None:
+            rendered_refs = self.external_refs.render_for_match(effective_enemy_race).strip()
+            if rendered_refs:
+                sections.append(rendered_refs)
 
         return "\n\n".join(sections)
 

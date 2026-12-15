@@ -126,6 +126,14 @@ class QuickResponseConfig(BaseModel):
         return self
 
 
+class ExternalReferenceConfig(BaseModel):
+    path: str = Field(min_length=1)
+    include_sections: list[str] = Field(default_factory=list)
+    exclude_sections: list[str] = Field(default_factory=list)
+    max_chars: int = Field(default=4000, gt=0)
+    matchup_aware: bool = True
+
+
 class AppConfig(BaseModel):
     language: Literal["en", "zh"] = "en"
     patch: GamePatch = "1.27"
@@ -135,6 +143,7 @@ class AppConfig(BaseModel):
     log_dir: str = "logs"
     db_path: str = "data/coach.db"
     knowledge_path: str = "knowledge/war3-solo-coach.md"
+    external_references: list[ExternalReferenceConfig] = Field(default_factory=list)
     maps_dir: str = "maps"
     map_profile: str | None = None
     capture: CaptureConfig = Field(default_factory=CaptureConfig)
@@ -149,12 +158,13 @@ def resolve_resource_path(
     base_dir: Path | None = None,
 ) -> Path:
     """Resolve a bundled or workspace resource path (CWD -> base_dir -> PyInstaller _MEIPASS)."""
-    candidate = Path(path)
+    candidate = Path(path).expanduser()
     if candidate.is_absolute() or candidate.exists():
         return candidate
 
-    if base_dir is not None:
-        from_base = Path(base_dir) / candidate
+    expanded_base = Path(base_dir).expanduser() if base_dir is not None else None
+    if expanded_base is not None:
+        from_base = expanded_base / candidate
         if from_base.exists():
             return from_base
 
@@ -164,8 +174,8 @@ def resolve_resource_path(
         if from_bundle.exists():
             return from_bundle
 
-    if base_dir is not None:
-        return Path(base_dir) / candidate
+    if expanded_base is not None:
+        return expanded_base / candidate
     return candidate
 
 

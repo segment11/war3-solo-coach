@@ -78,6 +78,26 @@ Choose your Tier 2 VLM provider:
 - **Option D — 100% Offline Local Reflex Only:**
   Pass `--no-vlm` when running `war3-solo-coach run` (or set `vlm.enabled: false` in `config.yaml`).
 
+### Dynamic External References (`external_references`, Optional)
+Point `external_references` in `config.yaml` at external Markdown knowledge/tactics files (for example, a sibling `war3-replays-coach` repository) to enrich the Tier 2 VLM strategist prompt without duplicating files:
+
+```yaml
+external_references:
+  - path: ../war3-replays-coach/reference/tactics.md
+    include_sections: ["通用骨架", "对人族", "对兽族", "对不死", "内战", "被 TR 怎么打", "雇佣兵"]
+    exclude_sections: ["待验证"]
+    max_chars: 4000
+    matchup_aware: true
+  - path: ../war3-replays-coach/reference/knowledge.md
+    include_sections: ["暗夜门槛速查", "暗夜可复用规则", "对手种族专项"]
+    max_chars: 2500
+    matchup_aware: true
+```
+
+- **Automatic `mtime` Hot-Reload:** Each file is cached by `(mtime_ns, size)` so unchanged files incur zero extra file reads, while edits on disk take effect immediately on the next strategist turn. Missing or unreadable files log a single warning and are skipped gracefully.
+- **Safe Section Filtering:** `## [review]` and `## [meta]` sections (and their `###` children) are always skipped, fenced code blocks are ignored for heading detection, `include_sections` matches parent `##` sections (with children, deduplicated) or standalone `###` subsections, `exclude_sections` removes matching headings, and `max_chars` caps each reference cleanly.
+- **Matchup-Aware Pruning:** When `matchup_aware: true` and the opponent's race is detected (`human`, `orc`, `undead`, `night_elf`), general sections + the active matchup are kept while the other three race-specific sections are pruned to save prompt tokens.
+
 ---
 
 ## 3. Warcraft III Setup (Required for Screen Capture)

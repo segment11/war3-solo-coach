@@ -6,6 +6,18 @@ playbook_dir: playbooks
 log_dir: logs
 db_path: data/coach.db
 knowledge_path: knowledge/war3-solo-coach.md
+external_references: []
+# Optional: dynamically load read-only external Markdown references (auto hot-reloaded on file change):
+# external_references:
+#   - path: ../war3-replays-coach/reference/tactics.md
+#     include_sections: ["通用骨架", "对人族", "对兽族", "对不死", "内战", "被 TR 怎么打", "雇佣兵"]
+#     exclude_sections: ["待验证"]
+#     max_chars: 4000
+#     matchup_aware: true
+#   - path: ../war3-replays-coach/reference/knowledge.md
+#     include_sections: ["暗夜门槛速查", "暗夜可复用规则", "对手种族专项"]
+#     max_chars: 2500
+#     matchup_aware: true
 maps_dir: maps
 # map_profile: maps/last_refuge.yaml   # optional: omit for automatic per-match map detection
 

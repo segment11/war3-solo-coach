@@ -35,7 +35,11 @@ from war3_solo_coach.perception.map_detector import MapDetector, load_map_profil
 from war3_solo_coach.perception.minimap import MinimapWatcher
 from war3_solo_coach.perception.pause import PauseDetector
 from war3_solo_coach.perception.smoother import StateSmoother
-from war3_solo_coach.state.knowledge import KnowledgeBase, load_knowledge
+from war3_solo_coach.state.knowledge import (
+    ExternalReferenceLoader,
+    KnowledgeBase,
+    load_knowledge,
+)
 from war3_solo_coach.state.models import (
     AlertPriority,
     CampStatus,
@@ -149,6 +153,7 @@ class CoachApp:
         map_profile: MapCreepProfile | None = None,
         playbook: RacePlaybook | None = None,
         knowledge: KnowledgeBase | None = None,
+        external_refs: ExternalReferenceLoader | None = None,
         store: SessionStore | None = None,
         tts: TTSBackend | None = None,
         stt: STTClient | None = None,
@@ -218,6 +223,16 @@ class CoachApp:
             else:
                 logger.debug("Knowledge file not found at %s; continuing without knowledge prompt", kb_path)
                 self.knowledge = None
+
+        if external_refs is not None:
+            self.external_refs: ExternalReferenceLoader | None = external_refs
+        elif config.external_references:
+            self.external_refs = ExternalReferenceLoader(
+                config.external_references,
+                base_dir=self.base_dir,
+            )
+        else:
+            self.external_refs = None
 
         # 2. Tier 1 perception, state tracking, reflex, speech queue & hotkey bridge
         #    (constructed before opening SessionStore so validation errors never leak a DB handle)
@@ -297,6 +312,7 @@ class CoachApp:
                     language=config.language,
                     patch=config.patch,
                     knowledge=self.knowledge,
+                    external_refs=self.external_refs,
                     jpeg_max_width=config.capture.jpeg_max_width,
                     jpeg_quality=config.capture.jpeg_quality,
                 )

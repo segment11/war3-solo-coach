@@ -1,4 +1,11 @@
-from war3_solo_coach.state.knowledge import KnowledgeBase, KnowledgeSection, load_knowledge
+from war3_solo_coach.state.knowledge import (
+    ExternalMarkdownSection,
+    ExternalReferenceLoader,
+    KnowledgeBase,
+    KnowledgeSection,
+    load_knowledge,
+    parse_external_markdown,
+)
 from war3_solo_coach.state.models import (
     ActivityState,
     AlertPriority,
@@ -21,6 +28,8 @@ __all__ = [
     "AlertPriority",
     "CampStatus",
     "CreepCampState",
+    "ExternalMarkdownSection",
+    "ExternalReferenceLoader",
     "GameState",
     "HeroState",
     "KnowledgeBase",
@@ -36,4 +45,5 @@ __all__ = [
     "VoiceAlert",
     "load_knowledge",
     "load_playbook",
+    "parse_external_markdown",
 ]
