@@ -389,7 +389,10 @@ class StrategistClient:
         sections.append("\n\n".join(playbook_lines))
 
         if self.external_refs is not None:
-            rendered_refs = self.external_refs.render_for_match(effective_enemy_race).strip()
+            rendered_refs = self.external_refs.render_for_match(
+                effective_enemy_race,
+                player_race=self.playbook.race,
+            ).strip()
             if rendered_refs:
                 sections.append(rendered_refs)
 

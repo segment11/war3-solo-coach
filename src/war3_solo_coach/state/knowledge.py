@@ -55,13 +55,20 @@ _MATCHUP_RACE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"(?<![a-z0-9_])nvu(?![a-z0-9_])", re.IGNORECASE),
     ),
     "night_elf": (
-        re.compile(r"内战"),
+        re.compile(r"对暗夜"),
         re.compile(r"(?<![a-z0-9_])vs\.?\s*ne(?![a-z0-9_])", re.IGNORECASE),
         re.compile(r"(?<![a-z0-9_])vs\.?\s*night[\s_-]+elf(?![a-z0-9_])", re.IGNORECASE),
         re.compile(r"(?<![a-z0-9_])nvn(?![a-z0-9_])", re.IGNORECASE),
-        re.compile(r"(?<![a-z0-9_])mirror(?![a-z0-9_])", re.IGNORECASE),
     ),
 }
+
+_MIRROR_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"内战"),
+    re.compile(
+        r"(?<![a-z0-9_])mirror(?!\s+images?(?![a-z0-9_]))(?![a-z0-9_])",
+        re.IGNORECASE,
+    ),
+)
 
 _TAG_LOOKUP: dict[str, Literal["prompt", "review", "meta"]] = {
     "prompt": "prompt",
@@ -193,20 +200,22 @@ class _CachedExternalReference:
     sections: tuple[ExternalMarkdownSection, ...]
 
 
-def _normalize_enemy_race(enemy_race: str | None) -> str | None:
-    if not enemy_race:
+def _normalize_race(race: str | None) -> str | None:
+    if not race:
         return None
-    normalized = re.sub(r"[\s\-]+", "_", enemy_race.strip().lower())
+    normalized = re.sub(r"[\s\-]+", "_", race.strip().lower())
     return normalized if normalized in _MATCHUP_RACE_PATTERNS else None
 
 
-def _detect_matchup_races(text: str) -> set[str]:
+def _detect_matchup_races(text: str, *, player_race: str | None = None) -> set[str]:
     if not text:
         return set()
     races: set[str] = set()
     for race, patterns in _MATCHUP_RACE_PATTERNS.items():
         if any(pattern.search(text) for pattern in patterns):
             races.add(race)
+    if not races and player_race is not None and any(pattern.search(text) for pattern in _MIRROR_PATTERNS):
+        races.add(player_race)
     return races
 
 
@@ -226,6 +235,7 @@ def _truncate_text(text: str, max_chars: int) -> str:
 
 def parse_external_markdown(raw_text: str) -> list[ExternalMarkdownSection]:
     """Parse external Markdown into ##/### sections, ignoring code fences and [review]/[meta]."""
+    raw_text = raw_text.lstrip("\ufeff")
     sections: list[ExternalMarkdownSection] = []
     current_level: Literal[2, 3] | None = None
     current_title: str | None = None
@@ -393,6 +403,8 @@ class ExternalReferenceLoader:
         ref: ExternalReferenceConfig,
         sections: Sequence[ExternalMarkdownSection],
         enemy_race: str | None,
+        *,
+        player_race: str | None = None,
     ) -> str:
         include_needles = [needle.strip().lower() for needle in ref.include_sections if needle.strip()]
         exclude_needles = [needle.strip().lower() for needle in ref.exclude_sections if needle.strip()]
@@ -419,10 +431,15 @@ class ExternalReferenceLoader:
                     continue
 
             if ref.matchup_aware and enemy_race is not None:
-                matched_races = _detect_matchup_races(section.title)
-                if section.parent_title:
-                    matched_races |= _detect_matchup_races(section.parent_title)
-                if matched_races and enemy_race not in matched_races:
+                parent_races = (
+                    _detect_matchup_races(section.parent_title, player_race=player_race)
+                    if section.parent_title
+                    else set()
+                )
+                if parent_races and enemy_race not in parent_races:
+                    continue
+                title_races = _detect_matchup_races(section.title, player_race=player_race)
+                if title_races and enemy_race not in title_races:
                     continue
 
             selected.append(section)
@@ -452,18 +469,34 @@ class ExternalReferenceLoader:
             return ""
         return _truncate_text(rendered, ref.max_chars)
 
-    def render_for_match(self, enemy_race: str | None = None) -> str:
-        """Render all configured external references for the current match (with mtime hot-reload)."""
+    def render_for_match(
+        self,
+        enemy_race: str | None = None,
+        *,
+        player_race: str | None = None,
+    ) -> str:
+        """Render all configured external references for the current match (with mtime hot-reload).
+
+        When ``player_race`` is provided, generic mirror headings (``内战`` / ``mirror`` without
+        an explicit race) resolve strictly to ``player_race``. When omitted, bare generic mirror
+        headings are kept conservatively so standalone callers do not falsely drop mirror notes.
+        """
         if not self.references:
             return ""
 
-        normalized_enemy_race = _normalize_enemy_race(enemy_race)
+        normalized_enemy_race = _normalize_race(enemy_race)
+        normalized_player_race = _normalize_race(player_race)
         rendered_parts: list[str] = []
         for idx, ref in enumerate(self.references):
             sections = self._load_sections(idx)
             if not sections:
                 continue
-            rendered = self._filter_and_render(ref, sections, normalized_enemy_race)
+            rendered = self._filter_and_render(
+                ref,
+                sections,
+                normalized_enemy_race,
+                player_race=normalized_player_race,
+            )
             if rendered:
                 rendered_parts.append(rendered)
 

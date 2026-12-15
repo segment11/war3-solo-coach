@@ -133,6 +133,14 @@ class ExternalReferenceConfig(BaseModel):
     max_chars: int = Field(default=4000, gt=0)
     matchup_aware: bool = True
 
+    @field_validator("path")
+    @classmethod
+    def _validate_path(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("External reference path must be non-empty")
+        return cleaned
+
 
 class AppConfig(BaseModel):
     language: Literal["en", "zh"] = "en"

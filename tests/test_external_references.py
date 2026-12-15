@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 
+from pydantic import ValidationError
 import pytest
 
 from war3_solo_coach.app import CoachApp
@@ -164,7 +165,7 @@ def test_matchup_aware_pruning(tmp_path: Path) -> None:
         [ExternalReferenceConfig(path=str(md_path), matchup_aware=True, max_chars=8000)]
     )
 
-    orc_rendered = loader.render_for_match("orc")
+    orc_rendered = loader.render_for_match("orc", player_race="night_elf")
     assert "General opener." in orc_rendered
     assert "ORC intro." in orc_rendered
     assert "Burn BM mana." in orc_rendered
@@ -177,7 +178,7 @@ def test_matchup_aware_pruning(tmp_path: Path) -> None:
     assert "Extra vs Undead note." not in orc_rendered
     assert "Extra vs NE mirror note." not in orc_rendered
 
-    hu_rendered = loader.render_for_match("human")
+    hu_rendered = loader.render_for_match("human", player_race="night_elf")
     assert "General opener." in hu_rendered
     assert "HU intro." in hu_rendered
     assert "KOTG vs HU details." in hu_rendered
@@ -185,18 +186,20 @@ def test_matchup_aware_pruning(tmp_path: Path) -> None:
     assert "ORC intro." not in hu_rendered
     assert "UD intro." not in hu_rendered
     assert "Mirror intro." not in hu_rendered
+    assert "Extra vs NE mirror note." not in hu_rendered
 
-    ud_rendered = loader.render_for_match("undead")
+    ud_rendered = loader.render_for_match("undead", player_race="night_elf")
     assert "UD intro." in ud_rendered
     assert "Extra vs Undead note." in ud_rendered
     assert "ORC intro." not in ud_rendered
+    assert "Extra vs NE mirror note." not in ud_rendered
 
-    ne_rendered = loader.render_for_match("night_elf")
+    ne_rendered = loader.render_for_match("night_elf", player_race="night_elf")
     assert "Mirror intro." in ne_rendered
     assert "Extra vs NE mirror note." in ne_rendered
     assert "ORC intro." not in ne_rendered
 
-    unknown_rendered = loader.render_for_match(None)
+    unknown_rendered = loader.render_for_match(None, player_race="night_elf")
     assert "General opener." in unknown_rendered
     assert "HU intro." in unknown_rendered
     assert "ORC intro." in unknown_rendered
@@ -207,11 +210,143 @@ def test_matchup_aware_pruning(tmp_path: Path) -> None:
     unpruned_loader = ExternalReferenceLoader(
         [ExternalReferenceConfig(path=str(md_path), matchup_aware=False, max_chars=8000)]
     )
-    unpruned = unpruned_loader.render_for_match("orc")
+    unpruned = unpruned_loader.render_for_match("orc", player_race="night_elf")
     assert "HU intro." in unpruned
     assert "ORC intro." in unpruned
     assert "UD intro." in unpruned
     assert "Mirror intro." in unpruned
+
+
+def test_matchup_pruning_false_positives_multi_race_parent_night_elf_zh_and_undead_mirror(
+    tmp_path: Path,
+) -> None:
+    md_path = tmp_path / "edge_matchups.md"
+    md_path.write_text(
+        "## Unit & Spell Reference\n"
+        "### Huntress Timing\nHuntress body.\n"
+        "### Necromancer Push\nNecromancer body.\n"
+        "### Dragonhawk Cloud\nCloud body.\n"
+        "### Force of Nature\nForce body.\n"
+        "### Blademaster Mirror Image\nMirror Image body.\n"
+        "### Mirror Images Scouting\nMirror Images body.\n"
+        "## 对暗夜通用\nVs NE zh body.\n"
+        "## 内战\nGeneric mirror body.\n"
+        "## 4. 内战（NE vs NE）\nExplicit NE mirror body.\n"
+        "## 对人族 / 对兽族\n"
+        "### vs HU\nOnly HU child body.\n"
+        "### vs ORC\nOnly ORC child body.\n"
+        "## 对人族\n"
+        "### vs ORC cross-check\nCross-race child body.\n",
+        encoding="utf-8",
+    )
+
+    loader = ExternalReferenceLoader(
+        [ExternalReferenceConfig(path=str(md_path), matchup_aware=True, max_chars=8000)]
+    )
+
+    # 1. Undead player vs Undead: keeps generic 内战, drops explicit NE mirror and 对暗夜, keeps all false-positive titles
+    ud_vs_ud = loader.render_for_match("undead", player_race="undead")
+    for expected in (
+        "Huntress body.",
+        "Necromancer body.",
+        "Cloud body.",
+        "Force body.",
+        "Mirror Image body.",
+        "Mirror Images body.",
+        "Generic mirror body.",
+    ):
+        assert expected in ud_vs_ud
+    assert "Vs NE zh body." not in ud_vs_ud
+    assert "Explicit NE mirror body." not in ud_vs_ud
+    assert "Only HU child body." not in ud_vs_ud
+    assert "Only ORC child body." not in ud_vs_ud
+    assert "Cross-race child body." not in ud_vs_ud
+
+    # 2. Undead player vs Night Elf: keeps 对暗夜 & explicit NE mirror, prunes generic 内战
+    ud_vs_ne = loader.render_for_match("night_elf", player_race="undead")
+    assert "Vs NE zh body." in ud_vs_ne
+    assert "Explicit NE mirror body." in ud_vs_ne
+    assert "Generic mirror body." not in ud_vs_ne
+    assert "Mirror Image body." in ud_vs_ne
+
+    # 3. Multi-race parent + single-race child checked independently (no leakage!)
+    ne_vs_orc = loader.render_for_match("orc", player_race="night_elf")
+    assert "Only ORC child body." in ne_vs_orc
+    assert "Only HU child body." not in ne_vs_orc
+    assert "Cross-race child body." not in ne_vs_orc
+    assert "Vs NE zh body." not in ne_vs_orc
+    assert "Generic mirror body." not in ne_vs_orc
+
+    ne_vs_hu = loader.render_for_match("human", player_race="night_elf")
+    assert "Only HU child body." in ne_vs_hu
+    assert "Only ORC child body." not in ne_vs_hu
+    assert "Cross-race child body." not in ne_vs_hu
+
+    # 4. Standalone caller (player_race=None): bare generic 内战 is conservatively kept,
+    #    while explicit NE mirror is still pruned vs Orc.
+    standalone_orc = loader.render_for_match("orc")
+    assert "Generic mirror body." in standalone_orc
+    assert "Explicit NE mirror body." not in standalone_orc
+    assert "Vs NE zh body." not in standalone_orc
+
+    # 5. StrategistClient with Undead playbook automatically passes player_race="undead"
+    ud_playbook = load_playbook(REPO_ROOT / "playbooks" / "undead.yaml").for_patch("1.27")
+    ud_client = StrategistClient(
+        VLMConfig(),
+        ud_playbook,
+        language="zh",
+        patch="1.27",
+        external_refs=loader,
+    )
+    ud_mirror_prompt = ud_client.build_messages(
+        GameState(in_game=True, elapsed_seconds=120.0, player_race="undead", enemy_race="undead")
+    )[0]["content"]
+    assert "Generic mirror body." in ud_mirror_prompt
+    assert "Explicit NE mirror body." not in ud_mirror_prompt
+
+    ud_vs_ne_prompt = ud_client.build_messages(
+        GameState(in_game=True, elapsed_seconds=120.0, player_race="undead", enemy_race="night_elf")
+    )[0]["content"]
+    assert "Vs NE zh body." in ud_vs_ne_prompt
+    assert "Generic mirror body." not in ud_vs_ne_prompt
+
+
+def test_parse_external_markdown_strips_direct_utf8_bom() -> None:
+    sections = parse_external_markdown("\ufeff## Heading\nBody line.\n")
+    assert len(sections) == 1
+    assert sections[0].level == 2
+    assert sections[0].title == "Heading"
+    assert sections[0].body == "Body line."
+
+
+def test_external_reference_config_negative_validation() -> None:
+    with pytest.raises(ValidationError):
+        ExternalReferenceConfig(path="")
+    with pytest.raises(ValidationError):
+        ExternalReferenceConfig(path="   \t\n  ")
+    with pytest.raises(ValidationError):
+        ExternalReferenceConfig(path="notes.md", max_chars=0)
+    with pytest.raises(ValidationError):
+        ExternalReferenceConfig(path="notes.md", max_chars=-5)
+
+    trimmed = ExternalReferenceConfig(path="  notes.md  ")
+    assert trimmed.path == "notes.md"
+
+
+def test_directory_path_logs_single_warning_and_skips_cleanly(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    dir_target = tmp_path / "not_a_file"
+    dir_target.mkdir()
+    loader = ExternalReferenceLoader([ExternalReferenceConfig(path=str(dir_target))])
+
+    with caplog.at_level(logging.WARNING, logger="war3_solo_coach.state.knowledge"):
+        assert loader.render_for_match() == ""
+        assert loader.render_for_match() == ""
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "not a regular file" in warnings[0].message
 
 
 def test_mtime_and_size_hot_reload_and_zero_io_on_cache_hit(
