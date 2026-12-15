@@ -617,25 +617,34 @@ def test_real_sibling_war3_replays_coach_references_if_present() -> None:
         [
             ExternalReferenceConfig(
                 path=str(tactics_path),
-                include_sections=["通用骨架", "对人族", "对兽族", "对不死", "内战", "被 TR 怎么打", "雇佣兵"],
+                include_sections=[
+                    "通用骨架",
+                    "对人族",
+                    "对兽族",
+                    "对不死",
+                    "内战",
+                    "被 TR 怎么打",
+                    "雇佣兵",
+                ],
                 exclude_sections=["待验证"],
                 max_chars=4000,
                 matchup_aware=True,
             ),
             ExternalReferenceConfig(
                 path=str(knowledge_path),
-                include_sections=["暗夜门槛速查", "暗夜可复用规则", "对手种族专项"],
-                max_chars=2500,
+                include_sections=["暗夜门槛速查", "人口与维护费", "暗夜可复用规则", "对手种族专项"],
+                max_chars=3200,
                 matchup_aware=True,
             ),
         ]
     )
 
-    rendered_orc = loader.render_for_match("orc")
+    rendered_orc = loader.render_for_match("orc", player_race="night_elf")
     assert rendered_orc.startswith(EXPECTED_HEADER)
     assert "通用骨架" in rendered_orc
     assert "对兽族" in rendered_orc
     assert "暗夜门槛速查" in rendered_orc
+    assert "人口与维护费" in rendered_orc
     assert "对人族" not in rendered_orc
     assert "对不死" not in rendered_orc
     assert "内战（NE vs NE）" not in rendered_orc

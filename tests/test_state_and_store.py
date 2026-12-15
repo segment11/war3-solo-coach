@@ -460,6 +460,104 @@ def test_knowledge_base_includes_patch_127_delta_and_empirical_ne_rules() -> Non
     assert "425 金 / 100 木" in rendered
     assert "Reht" in rendered
     assert "1,096 局" in rendered
-    assert "被一本塔 Rush" in rendered
+    assert "被塔 Rush" in rendered
     assert "雇佣兵营地使用铁律" in rendered
     assert "Echo Isles (EI)" in rendered
+    # v1.3 SLK & 3,204-player empirical facts
+    assert "奇迹古树 (eden, 90金/30木, 60s)" in rendered
+    assert "无需墓地可直接从通灵塔升级" in rendered
+    assert "1.27 无仪式匕首" in rendered
+    assert "牺牲头骨 50金" in rendered
+    assert "维护费（Upkeep）与爆人口铁律" in rendered
+    assert "伐木机 (`ngir`" in rendered
+    assert "轻甲 200%" in rendered
+    assert "中甲仅 75%" in rendered
+
+
+def test_knowledge_base_render_prompt_filters_mode_player_race_and_patch() -> None:
+    kb = load_knowledge(Path(__file__).resolve().parent.parent / "knowledge" / "war3-solo-coach.md")
+
+    live_ne_127 = kb.render_prompt("live", player_race="night_elf", patch="1.27")
+    assert "实时屏幕教练模式" in live_ne_127
+    assert "录像复盘模式" not in live_ne_127
+    assert "### A. 暗夜精灵 (NE)" in live_ne_127
+    assert "### B. 不死族 (UD)" not in live_ne_127
+    assert "1.27 经典天梯暗夜实证战术规律" in live_ne_127
+
+    live_ne_20 = kb.render_prompt("live", player_race="night_elf", patch="2.0+")
+    assert "### A. 暗夜精灵 (NE)" in live_ne_20
+    assert "### B. 不死族 (UD)" not in live_ne_20
+    assert "1.27 经典天梯暗夜实证战术规律" not in live_ne_20
+
+    live_ud_127 = kb.render_prompt("live", player_race="undead", patch="1.27")
+    assert "### B. 不死族 (UD)" in live_ud_127
+    assert "### A. 暗夜精灵 (NE)" not in live_ud_127
+    assert "录像复盘模式" not in live_ud_127
+
+    replay_all = kb.render_prompt("replay")
+    assert "录像复盘模式" in replay_all
+    assert "实时屏幕教练模式" not in replay_all
+    assert "### A. 暗夜精灵 (NE)" in replay_all
+    assert "### B. 不死族 (UD)" in replay_all
+
+
+def test_knowledge_base_render_prompt_filter_edge_cases() -> None:
+    kb = KnowledgeBase(
+        path="in_memory.md",
+        sections=[
+            KnowledgeSection(
+                tag="prompt",
+                title="Edge Section",
+                body=(
+                    "\ufeff"
+                    "1. **实时屏幕教练模式（Live Screen-Only）**：\n"
+                    "   - Live bullet.\n"
+                    "2. **录像复盘模式（Replay Review）**：\n"
+                    "   - Replay bullet.\n"
+                    "\n"
+                    "```markdown\n"
+                    "### B. 不死族 (UD)\n"
+                    "#### 1.27 经典 fake inside fence\n"
+                    "Keep unindented fence after skipped numbered item.\n"
+                    "```\n"
+                    "\n"
+                    "Trailing general paragraph.\n"
+                    "\n"
+                    "### A. 暗夜精灵（NE）\n"
+                    "NE full-width parens body.\n"
+                    "#### 1.27 经典 NE Stats\n"
+                    "Only for 1.27.\n"
+                    "### B. 不死族（UD）\n"
+                    "UD full-width parens body.\n"
+                    "### C. 对兽族 vs ORC Matchup Note\n"
+                    "Shared matchup heading stays.\n"
+                    "### D. 人族与兽族 Mixed Note\n"
+                    "Multi-race heading stays.\n"
+                    "### E. Human（HU）Guide\n"
+                    "HU guide body.\n"
+                ),
+            )
+        ],
+    )
+
+    ne_20 = kb.render_prompt("live", player_race="night_elf", patch="2.0.3")
+    assert "Live bullet." in ne_20
+    assert "Replay bullet." not in ne_20
+    assert "Keep unindented fence after skipped numbered item." in ne_20
+    assert "Trailing general paragraph." in ne_20
+    assert "NE full-width parens body." in ne_20
+    assert "Only for 1.27." not in ne_20
+    assert "UD full-width parens body." not in ne_20
+    assert "HU guide body." not in ne_20
+    assert "Shared matchup heading stays." in ne_20
+    assert "Multi-race heading stays." in ne_20
+
+    hu_127 = kb.render_prompt("live", player_race="human", patch="1.27")
+    assert "HU guide body." in hu_127
+    assert "NE full-width parens body." not in hu_127
+    assert "UD full-width parens body." not in hu_127
+
+    unknown_race = kb.render_prompt("live", player_race="random_mystery", patch="1.27")
+    assert "NE full-width parens body." in unknown_race
+    assert "UD full-width parens body." in unknown_race
+    assert "HU guide body." in unknown_race

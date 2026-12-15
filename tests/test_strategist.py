@@ -985,11 +985,42 @@ async def test_advise_merges_vlm_extra_body_without_overwriting_model_or_message
 
 def test_strategist_includes_active_patch_in_system_prompt_and_state_summary() -> None:
     playbook = load_playbook(REPO_ROOT / "playbooks" / "night_elf.yaml").for_patch("1.27")
+    knowledge = load_knowledge(REPO_ROOT / "knowledge" / "war3-solo-coach.md")
     cfg = VLMConfig(enabled=True, base_url="https://vlm.example.test/v1", api_key="k")
-    client = StrategistClient(cfg, playbook, language="zh", patch="1.27")
+    client = StrategistClient(cfg, playbook, language="zh", patch="1.27", knowledge=knowledge)
 
-    msgs = client.build_messages(_make_sample_state(), trigger_reason="periodic")
-    assert "Active Warcraft III patch: 1.27" in msgs[0]["content"]
-    assert "PATCH 1.27 OVERRIDES" in msgs[0]["content"]
+    state = _make_sample_state(floating_gold_seconds=14.2, unspent_food_drops=2)
+    msgs = client.build_messages(state, trigger_reason="periodic")
+    sys_prompt = msgs[0]["content"]
+    assert "Active Warcraft III patch: 1.27" in sys_prompt
+    assert "PATCH 1.27 OVERRIDES" in sys_prompt
+    assert "Trigger discipline:" in sys_prompt
+    assert "Shredder 05:00" in sys_prompt
+    # Race- and mode-scoped Domain Knowledge pruning
+    assert "### A. 暗夜精灵 (NE)" in sys_prompt
+    assert "### B. 不死族 (UD)" not in sys_prompt
+    assert "录像复盘模式" not in sys_prompt
+
     payload = json.loads(msgs[1]["content"][0]["text"])
     assert payload["patch"] == "1.27"
+    assert payload["floating_gold_s"] == 14.2
+    assert payload["unspent_food_drops"] == 2
+    assert payload["camps_alive"] == [
+        {"camp_id": "orange_1", "tier": "orange", "quadrant": "natural"}
+    ]
+
+
+def test_strategist_undead_patch_127_overrides_and_knowledge_pruning() -> None:
+    playbook = load_playbook(REPO_ROOT / "playbooks" / "undead.yaml").for_patch("1.27")
+    knowledge = load_knowledge(REPO_ROOT / "knowledge" / "war3-solo-coach.md")
+    cfg = VLMConfig(enabled=True, base_url="https://vlm.example.test/v1", api_key="k")
+    client = StrategistClient(cfg, playbook, language="zh", patch="1.27", knowledge=knowledge)
+
+    state = _make_sample_state(player_race="undead", enemy_race="human")
+    msgs = client.build_messages(state, trigger_reason="quick_strategy")
+    sys_prompt = msgs[0]["content"]
+    assert "PATCH 1.27 OVERRIDES" in sys_prompt
+    assert "NO Ritual Dagger in 1.27" in sys_prompt
+    assert "56%" in sys_prompt
+    assert "### B. 不死族 (UD)" in sys_prompt
+    assert "### A. 暗夜精灵 (NE)" not in sys_prompt

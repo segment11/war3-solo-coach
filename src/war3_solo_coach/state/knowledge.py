@@ -70,6 +70,35 @@ _MIRROR_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
 )
 
+_PLAYER_RACE_HEADING_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "night_elf": (
+        re.compile(r"暗夜精灵"),
+        re.compile(r"[(（]NE[)）]", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])night[\s_-]+elf(?![a-z0-9_])", re.IGNORECASE),
+    ),
+    "undead": (
+        re.compile(r"不死族"),
+        re.compile(r"[(（]UD[)）]", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])undead(?![a-z0-9_])", re.IGNORECASE),
+    ),
+    "human": (
+        re.compile(r"(?<!对)人族"),
+        re.compile(r"[(（]HU[)）]", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])human(?![a-z0-9_])", re.IGNORECASE),
+    ),
+    "orc": (
+        re.compile(r"(?<!对)兽族"),
+        re.compile(r"[(（]ORC[)）]", re.IGNORECASE),
+        re.compile(r"(?<![a-z0-9_])orc(?![a-z0-9_])", re.IGNORECASE),
+    ),
+}
+_H3_HEADING_RE = re.compile(r"^###\s+(?!#)(.+?)\s*$")
+_H4_HEADING_RE = re.compile(r"^####\s+(?!#)(.+?)\s*$")
+_TOP_NUMBERED_ITEM_RE = re.compile(r"^\d+\.\s+(.+)$")
+_LIVE_ONLY_ITEM_RE = re.compile(r"实时屏幕教练模式|Live\s+Screen-Only", re.IGNORECASE)
+_REPLAY_ONLY_ITEM_RE = re.compile(r"录像复盘模式|Replay\s+Review", re.IGNORECASE)
+_PATCH_127_ONLY_H4_RE = re.compile(r"1\.27\s*经典")
+
 _TAG_LOOKUP: dict[str, Literal["prompt", "review", "meta"]] = {
     "prompt": "prompt",
     "review": "review",
@@ -85,6 +114,106 @@ def _clean_section_body(lines: list[str]) -> str:
     while end > start and (not lines[end - 1].strip() or _HORIZONTAL_RULE_RE.match(lines[end - 1])):
         end -= 1
     return "\n".join(lines[start:end]).strip()
+
+
+def _detect_player_race_heading(title: str) -> str | None:
+    """Detect whether an H3 subsection belongs exclusively to one player race."""
+    if _detect_matchup_races(title):
+        return None
+    matched: set[str] = set()
+    for race, patterns in _PLAYER_RACE_HEADING_PATTERNS.items():
+        if any(pattern.search(title) for pattern in patterns):
+            matched.add(race)
+    return next(iter(matched)) if len(matched) == 1 else None
+
+
+def _filter_prompt_body(
+    body: str,
+    *,
+    mode: Literal["live", "replay"],
+    player_race: str | None = None,
+    patch: str | None = None,
+) -> str:
+    """Prune non-matching mode blocks, other player-race H3 subsections, and non-matching patch H4 blocks."""
+    lines = body.lstrip("\ufeff").splitlines()
+    out: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+
+    skip_h3 = False
+    skip_h4 = False
+    skip_numbered_block = False
+    saw_blank_in_skipped_block = False
+    drop_item_re = _REPLAY_ONLY_ITEM_RE if mode == "live" else _LIVE_ONLY_ITEM_RE
+    normalized_patch = patch.strip() if isinstance(patch, str) and patch.strip() else None
+
+    for line in lines:
+        if fence_char is not None:
+            if re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}}\s*$", line):
+                fence_char = None
+                fence_len = 0
+            if not (skip_h3 or skip_h4 or skip_numbered_block):
+                out.append(line)
+            continue
+
+        # End a skipped top-level numbered block before checking for unindented fences or paragraphs.
+        if skip_numbered_block and line.strip() and not line.startswith((" ", "\t")):
+            skip_numbered_block = False
+            if saw_blank_in_skipped_block and out and out[-1].strip():
+                out.append("")
+            saw_blank_in_skipped_block = False
+
+        fence_match = _FENCE_OPEN_RE.match(line)
+        if fence_match:
+            marker, info = fence_match.group(1), fence_match.group(2)
+            if marker[0] != "`" or "`" not in info:
+                fence_char = marker[0]
+                fence_len = len(marker)
+                if not (skip_h3 or skip_h4 or skip_numbered_block):
+                    out.append(line)
+                continue
+
+        h3_match = _H3_HEADING_RE.match(line)
+        if h3_match:
+            skip_numbered_block = False
+            saw_blank_in_skipped_block = False
+            skip_h4 = False
+            heading_race = _detect_player_race_heading(h3_match.group(1))
+            skip_h3 = bool(player_race and heading_race and heading_race != player_race)
+            if not skip_h3:
+                out.append(line)
+            continue
+
+        h4_match = _H4_HEADING_RE.match(line)
+        if h4_match:
+            skip_numbered_block = False
+            saw_blank_in_skipped_block = False
+            skip_h4 = bool(
+                normalized_patch is not None
+                and normalized_patch != "1.27"
+                and _PATCH_127_ONLY_H4_RE.search(h4_match.group(1))
+            )
+            if not (skip_h3 or skip_h4):
+                out.append(line)
+            continue
+
+        if not (skip_h3 or skip_h4):
+            num_match = _TOP_NUMBERED_ITEM_RE.match(line)
+            if num_match:
+                skip_numbered_block = bool(drop_item_re.search(num_match.group(1)))
+                saw_blank_in_skipped_block = False
+                if not skip_numbered_block:
+                    out.append(line)
+                continue
+
+            if skip_numbered_block:
+                if not line.strip():
+                    saw_blank_in_skipped_block = True
+                continue
+
+            out.append(line)
+
+    return _clean_section_body(out)
 
 
 class KnowledgeSection(BaseModel):
@@ -103,14 +232,26 @@ class KnowledgeBase(BaseModel):
     def review_sections(self) -> list[KnowledgeSection]:
         return [section for section in self.sections if section.tag in ("review", "meta")]
 
-    def render_prompt(self, mode: Literal["live", "replay"] = "live") -> str:
+    def render_prompt(
+        self,
+        mode: Literal["live", "replay"] = "live",
+        *,
+        player_race: str | None = None,
+        patch: str | None = None,
+    ) -> str:
         if mode not in ("live", "replay"):
             raise ValueError(f"Unsupported prompt mode: {mode}")
-        blocks = [
-            f"## {section.title}\n\n{section.body}"
-            for section in self.prompt_sections()
-            if section.body.strip()
-        ]
+        normalized_player_race = _normalize_race(player_race)
+        blocks: list[str] = []
+        for section in self.prompt_sections():
+            filtered_body = _filter_prompt_body(
+                section.body,
+                mode=mode,
+                player_race=normalized_player_race,
+                patch=patch,
+            )
+            if filtered_body:
+                blocks.append(f"## {section.title}\n\n{filtered_body}")
         return "\n\n".join(blocks)
 
     def section_by_title(self, needle: str) -> KnowledgeSection | None:

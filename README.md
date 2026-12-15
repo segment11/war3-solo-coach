@@ -91,8 +91,8 @@ external_references:
     max_chars: 4000
     matchup_aware: true
   - path: ../war3-replays-coach/reference/knowledge.md
-    include_sections: ["暗夜门槛速查", "暗夜可复用规则", "对手种族专项"]
-    max_chars: 2500
+    include_sections: ["暗夜门槛速查", "人口与维护费", "暗夜可复用规则", "对手种族专项"]
+    max_chars: 3200
     matchup_aware: true
 ```
 

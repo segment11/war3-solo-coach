@@ -58,8 +58,8 @@ checkpoints:
   - id: ud_second_hero_lich
     trigger_seconds: 305.0
     window_seconds: 30.0
-    text_en: Keep 400g 100w and train Lich
-    text_zh: 留400金100木二本秒招巫妖
+    text_en: Bank gold and lumber to train Lich
+    text_zh: 留足金木，二本完成秒招巫妖
   - id: ud_tier3_and_slaughterhouse
     trigger_seconds: 330.0
     window_seconds: 35.0
@@ -76,3 +76,15 @@ checkpoints:
     window_seconds: 30.0
     text_en: Buy Orb of Corruption and Destroyer Form
     text_zh: 买腐蚀之球并升毁灭打强势期
+patch_overrides:
+  "1.27":
+    strategist_summary_suffix: >
+      PATCH 1.27 OVERRIDES (KK Classic, verified on SLK + 3,204-player 1.27 data):
+      2nd/3rd Altar hero (Lich) costs 425g/100w (NOT 400g). Halls of the Dead net upgrade is
+      320g/210w (Black Citadel 325g/230w); Necropolis is 255g; Haunted Gold Mine is 255g/220w.
+      Tomb of Relics has NO Ritual Dagger in 1.27 (added in 1.31). Nerubian Tower (100g/20w net)
+      upgrades directly from Ziggurat WITHOUT Graveyard (only Spirit Tower requires Graveyard).
+      Obsidian Statue has 550 HP, Destroyer 900 HP, Gargoyle costs 185g, Piercing deals 100% vs
+      Heavy. Upkeep (1.27 empirical): UD holding 50 food >=2 min to bank before breaking wins 56%
+      vs 48% breaking fast — hold 50 for Orb/Destroyers, never stay stuck <=50 all game (45% WR),
+      and break 80 in the 16-20 min golden window (55% WR vs 38% after 20 min).

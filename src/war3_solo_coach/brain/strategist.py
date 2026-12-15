@@ -365,17 +365,26 @@ class StrategistClient:
                 '  "memory_note": string | null\n'
                 "}\n"
                 f"Rules:\n"
-                f"- Active Warcraft III patch: {self.patch}. Strictly follow {self.patch} unit costs, tech prerequisites, and balance rules.\n"
-                f"- {length_rule}\n"
-                "- Set `speak` to false if no high-value tactical/strategic callout is needed right now.\n"
+                f"- Active Warcraft III patch: {self.patch}. Strictly follow {self.patch} net upgrade costs, tech prerequisites, unit stats, and neutral shop stock timers (Mercs 02:00, Tavern 02:15, Shredder 05:00, Zeppelin/Sapper 07:20).\n"
+                f"- {length_rule} Give one direct judgment + concrete action; never narrate HUD numbers or explain theory.\n"
+                "- Trigger discipline:\n"
+                "  * `auto_scout` / `quick_scout`: Inspect the screenshot first to identify `enemy_race`, enemy hero/buildings/units, and `opponent_posture`, record a concise `memory_note`, and call out an immediate counter if actionable.\n"
+                "  * `quick_strategy`: Player explicitly requested the next macro/tech/upkeep/creep move — set `speak` to true with the highest-leverage next step (use `priority: high` if calling out an urgent retreat/focus during `in_battle`).\n"
+                "  * `periodic`: High bar — set `speak` to false unless there is a clear timing, composition pivot, upkeep-break, expansion, or creep-route callout not already covered in `memory_notes`.\n"
+                "  * `ptt`: Directly answer `user_question` concisely (`speak`: true).\n"
+                "- Grounding: Never invent fog-of-war enemy units/buildings; if unseen in screenshot or `memory_notes`, treat as unknown. Never nag about floating gold at 48-50/50 No Upkeep. Use `recent_weaknesses` to proactively guard recurring mistakes when relevant.\n"
                 "- Never interrupt active micro battles (`activity == in_battle`) unless critical (`priority == high`) or answering `trigger_reason == ptt`.\n"
-                "- Only set `is_question` to true when calm (not in battle) and a quick yes/no or posture confirmation helps; always include `default_assumption`.\n"
+                "- Only set `is_question` to true when calm (not in battle) and a quick yes/no or posture confirmation changes the next move; always include `default_assumption`.\n"
                 "- Include a short `memory_note` whenever you observe a durable scouting fact (enemy race, hero, tech timing, expansion, army comp)."
             )
         ]
 
         if self.knowledge is not None:
-            rendered = self.knowledge.render_prompt("live").strip()
+            rendered = self.knowledge.render_prompt(
+                "live",
+                player_race=self.playbook.race,
+                patch=self.patch,
+            ).strip()
             if rendered:
                 sections.append(f"# Domain Knowledge\n\n{rendered}")
 
@@ -425,6 +434,15 @@ class StrategistClient:
             for camp in state.camps.values()
             if camp.status in (CampStatus.CLEARED_BY_ME, CampStatus.CLEARED_BY_ENEMY)
         ]
+        camps_alive = [
+            {
+                "camp_id": camp.camp_id,
+                "tier": camp.tier,
+                "quadrant": camp.quadrant,
+            }
+            for camp in state.camps.values()
+            if camp.status == CampStatus.ALIVE
+        ]
 
         state_summary: dict[str, Any] = {
             "patch": self.patch,
@@ -446,6 +464,8 @@ class StrategistClient:
             "food_used": state.food_used,
             "food_max": state.food_max,
             "upkeep": state.upkeep.value,
+            "floating_gold_s": round(state.floating_gold_seconds, 1),
+            "unspent_food_drops": state.unspent_food_drops,
             "heroes": [
                 {
                     "slot": hero.slot,
@@ -460,6 +480,7 @@ class StrategistClient:
                 for ev in state.minimap_events
             ],
             "camps_cleared": camps_cleared,
+            "camps_alive": camps_alive,
             "trigger_reason": trigger_reason,
             "user_question": user_question,
             "recent_weaknesses": dict(recent_weaknesses) if recent_weaknesses else {},

@@ -87,13 +87,20 @@ patch_overrides:
     lumber_rate_per_worker: 37.5
     min_lumber_rate_pre_t3: 165.0
     strategist_summary_suffix: >
-      PATCH 1.27 OVERRIDES (KK Classic, verified on 1,096 NE 1v1 ladder games):
+      PATCH 1.27 OVERRIDES (KK Classic, verified on 1,096 NE 1v1 games & 3,204 players):
       Each Wisp harvests 37.5 lumber/min (5 lumber / 8s). 2nd/3rd Altar hero costs 425g/100w;
-      Hippogryph Taming (Reht) MUST be researched; Upgrade Moon Glaive requires T3; Chimaera Roost
-      requires T3 + Ancient of Wind; Archer HP is 245; Mountain Giant is 425g/100w; Piercing deals
-      100% vs Heavy. Classic 1.27 meta favors DH (61%) / Warden (22%) openers; avoid mono T1
-      armies (Archer mass 29% WR, Huntress mass 34%, pure Dryad 31%, no-T2 23%) and push >=2 tech
-      unit types (Bear/Dryad 51%, Talons 50%, Air Faerie/Hippo 59%). Against T1 Tower Rush (30% WR),
-      never stay T1 (9%) or turtle with 3+ Protectors (0-33%) — tech to T2 + >=2 tech units (56-59%)
-      with at most 1 Protector. For Mercenary Camp, hire early (<03:00 = 65% WR) and buy >=2 mercs
-      (50-59% vs 1 merc 34%) or skip it completely (03:00-08:00 = 43-47%).
+      Ancient of Wonders is 90g/30w and is required to train Faerie Dragons (at Ancient of Wind) & Mountain
+      Giants (at AoL); Hippogryph Taming (Reht) MUST be researched; Upgrade Moon Glaive requires T3;
+      Chimaera Roost requires T3 + Ancient of Wind; Archer HP is 245; Mountain Giant is 425g/100w;
+      Piercing deals 100% vs Heavy. Classic 1.27 meta favors DH (61%) / Warden (22%) openers; avoid
+      mono T1 armies (Archer mass 29% WR, Huntress mass 34%, pure Dryad 31%, no-T2 23%) and push
+      >=2 tech unit types (Bear/Dryad 51%, Talons 50%, Air Faerie/Hippo 59%). Against T1 Tower Rush
+      (30% WR), never stay T1 (9%) or turtle with 3+ Protectors (0-33%) — tech to T2 + >=2 tech
+      units (56-59%) with at most 1 Protector. Mercenary Camp: hire early (<03:00 = 65% WR) and buy
+      >=2 mercs (50-59% vs 1 merc 34%) or skip (03:00-08:00 = 43-47%). Goblin Shredder (375g/100w,
+      4 food) unlocks at 05:00 and only pays off when worker share is low (<=52%: 57% vs 47%) with
+      tech units ramping. Upkeep: never stay stuck <=50 forever (38% WR); NE holding 50 has no extra
+      edge (46% vs 49%) so break once key tech/items queue, and push past 80 in the 16-20 min window
+      (60% WR vs 46% after 20 min). Race scout cues: vs HU 55% expand first (expo ~04:48, T2 ~07:34;
+      danger = fast T2 <=03:00 or T1 TR); vs ORC T2 median is 02:53 (check burrows/expo, punish >05:00
+      Orc expo); vs UD T2 median 03:08 (danger = T2 <=02:30, 02:00 Ghoul rush, or Gargoyles 21% WR).
