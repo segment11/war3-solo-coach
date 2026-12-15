@@ -40,16 +40,17 @@ Choose your Tier 2 VLM provider:
   $env:WAR3_SOLO_COACH_API_KEY = "your-api-key-here"
   ```
 - **Option B — Zhipu GLM-5.4 / MiniMax-M4 (Low-Latency Coaching Presets):**
-  Use `extra_body` to disable or lower reasoning overhead for fast real-time responses (~3–5s):
+  Use `extra_body` to disable or lower reasoning overhead for fast real-time responses (~3–7s; `timeout_seconds: 12.0` gives safe headroom when `external_references` is enabled):
   ```yaml
-  # Zhipu GLM-5.4 (set $env:ZHIPU_API_KEY = "...")
+  # Zhipu GLM-5.4 Coding Plan (set $env:ZHIPU_API_KEY = "...")
+  # Note: standard pay-as-you-go Zhipu keys use https://open.bigmodel.cn/api/paas/v4
   vlm:
     enabled: true
     provider: openai_compat
     base_url: https://open.bigmodel.cn/api/coding/paas/v4
     model: glm-5.4              # or glm-5.3-flash for fastest callouts
     api_key_env: ZHIPU_API_KEY
-    timeout_seconds: 10.0
+    timeout_seconds: 12.0
     extra_body:
       thinking:
         type: disabled
@@ -62,10 +63,11 @@ Choose your Tier 2 VLM provider:
     base_url: https://api.minimaxi.com/v1
     model: MiniMax-M4           # or MiniMax-M3.1-Flash
     api_key_env: MINIMAX_API_KEY
-    timeout_seconds: 10.0
+    timeout_seconds: 12.0
     extra_body:
       reasoning_effort: low
   ```
+  *Tip: Coding-plan endpoints do not expose Whisper `/audio/transcriptions`. If you use Push-to-Talk (`V`), configure a separate Whisper-compatible `speech.stt_base_url` (and `speech.stt_api_key_env`); Quick-Response (`a/s/d/5/6/7`) and `F8` Scout work without STT.*
 - **Option C — Keyless Local Ollama:**
   Edit `config.yaml` under `vlm:`:
   ```yaml
