@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -43,7 +43,8 @@ class VLMConfig(BaseModel):
     api_key_env: str = "WAR3_SOLO_COACH_API_KEY"
     periodic_interval_seconds: float = 25.0
     min_match_seconds_for_periodic: float = 120.0
-    timeout_seconds: float = 6.0
+    timeout_seconds: float = Field(default=8.0, gt=0.0, allow_inf_nan=False)
+    extra_body: dict[str, Any] = Field(default_factory=dict)
 
     def resolve_api_key(self) -> str:
         if self.api_key:

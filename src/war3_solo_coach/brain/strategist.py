@@ -513,9 +513,10 @@ class StrategistClient:
             headers["Authorization"] = f"Bearer {api_key}"
 
         payload: dict[str, Any] = {
+            "temperature": 0.2,
+            **self.vlm_config.extra_body,
             "model": self.vlm_config.model,
             "messages": messages,
-            "temperature": 0.2,
         }
 
         client = self._get_client()

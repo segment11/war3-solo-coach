@@ -54,4 +54,29 @@ def test_load_example_config_and_missing_env_returns_empty(monkeypatch):
     assert cfg.race == "undead"
     assert cfg.vlm.provider == "openai_compat"
     assert cfg.vlm.resolve_api_key() == ""
+    assert cfg.vlm.extra_body == {}
     assert cfg.speech.tts_engine == "edge"
+
+
+def test_vlm_extra_body_loaded_from_yaml(tmp_path: Path):
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        """
+vlm:
+  provider: openai_compat
+  base_url: https://open.bigmodel.cn/api/coding/paas/v4
+  model: glm-5.4
+  api_key_env: ZHIPU_API_KEY
+  timeout_seconds: 10.0
+  extra_body:
+    thinking:
+      type: disabled
+    max_tokens: 256
+""",
+        encoding="utf-8",
+    )
+
+    cfg = load_config(cfg_file)
+    assert cfg.vlm.model == "glm-5.4"
+    assert cfg.vlm.timeout_seconds == 10.0
+    assert cfg.vlm.extra_body == {"thinking": {"type": "disabled"}, "max_tokens": 256}

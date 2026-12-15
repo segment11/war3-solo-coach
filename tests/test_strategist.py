@@ -940,3 +940,44 @@ async def test_advise_ptt_uses_zero_cooldown_for_back_to_back_questions() -> Non
             assert alert2 is not None and alert2.cooldown_seconds == 0.0
             assert queue.enqueue(alert1, now=200.0) is True
             assert queue.enqueue(alert2, now=202.0) is True
+
+
+async def test_advise_merges_vlm_extra_body_without_overwriting_model_or_messages() -> None:
+    playbook = load_playbook(REPO_ROOT / "playbooks" / "night_elf.yaml")
+    cfg = VLMConfig(
+        enabled=True,
+        base_url="https://vlm.example.test/v1",
+        model="glm-5.4",
+        api_key="k",
+        timeout_seconds=10.0,
+        extra_body={
+            "thinking": {"type": "disabled"},
+            "reasoning_effort": "low",
+            "temperature": 0.4,
+            "model": "should-not-override",
+            "messages": [{"role": "user", "content": "hijack"}],
+        },
+    )
+    state = _make_sample_state()
+
+    with respx.mock(assert_all_called=True) as router:
+        route = router.post("https://vlm.example.test/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                200,
+                json=_chat_completion_response(
+                    json.dumps({"speak": True, "priority": "normal", "text": "Scout base"})
+                ),
+            )
+        )
+
+        async with StrategistClient(cfg, playbook) as client:
+            alert = await client.advise(state, trigger_reason="quick_scout", now=200.0)
+            assert alert is not None
+            assert alert.text_en == "Scout base"
+
+        sent = json.loads(route.calls[0].request.content.decode("utf-8"))
+        assert sent["model"] == "glm-5.4"
+        assert sent["messages"][0]["role"] == "system"
+        assert sent["temperature"] == 0.4
+        assert sent["thinking"] == {"type": "disabled"}
+        assert sent["reasoning_effort"] == "low"

@@ -39,7 +39,34 @@ Choose your Tier 2 VLM provider:
   ```powershell
   $env:WAR3_SOLO_COACH_API_KEY = "your-api-key-here"
   ```
-- **Option B — Keyless Local Ollama:**
+- **Option B — Zhipu GLM-5.4 / MiniMax-M4 (Low-Latency Coaching Presets):**
+  Use `extra_body` to disable or lower reasoning overhead for fast real-time responses (~3–5s):
+  ```yaml
+  # Zhipu GLM-5.4 (set $env:ZHIPU_API_KEY = "...")
+  vlm:
+    enabled: true
+    provider: openai_compat
+    base_url: https://open.bigmodel.cn/api/coding/paas/v4
+    model: glm-5.4              # or glm-5.3-flash for fastest callouts
+    api_key_env: ZHIPU_API_KEY
+    timeout_seconds: 10.0
+    extra_body:
+      thinking:
+        type: disabled
+  ```
+  ```yaml
+  # MiniMax-M4 (set $env:MINIMAX_API_KEY = "...")
+  vlm:
+    enabled: true
+    provider: openai_compat
+    base_url: https://api.minimaxi.com/v1
+    model: MiniMax-M4           # or MiniMax-M3.1-Flash
+    api_key_env: MINIMAX_API_KEY
+    timeout_seconds: 10.0
+    extra_body:
+      reasoning_effort: low
+  ```
+- **Option C — Keyless Local Ollama:**
   Edit `config.yaml` under `vlm:`:
   ```yaml
   vlm:
@@ -48,7 +75,7 @@ Choose your Tier 2 VLM provider:
     base_url: http://localhost:11434/v1
     model: qwen2.5vl:7b
   ```
-- **Option C — 100% Offline Local Reflex Only:**
+- **Option D — 100% Offline Local Reflex Only:**
   Pass `--no-vlm` when running `war3-solo-coach run` (or set `vlm.enabled: false` in `config.yaml`).
 
 ---

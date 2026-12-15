@@ -22,7 +22,8 @@ vlm:
   api_key_env: WAR3_SOLO_COACH_API_KEY
   periodic_interval_seconds: 25.0
   min_match_seconds_for_periodic: 120.0
-  timeout_seconds: 6.0
+  timeout_seconds: 8.0
+  extra_body: {}              # Optional provider-specific params, e.g. thinking/reasoning_effort
 
 speech:
   tts_engine: edge            # "edge", "pyttsx3", or "console"
