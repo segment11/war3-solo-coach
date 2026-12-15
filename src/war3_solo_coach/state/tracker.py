@@ -119,6 +119,24 @@ class MatchTracker:
         self._had_capture_gap = True
         self._need_lumber_rebaseline = True
 
+    def preview_elapsed(self, now: float) -> float:
+        """Preview active-only match elapsed seconds at `now` without mutating state."""
+        if not math.isfinite(now):
+            raise ValueError(f"now must be finite, got {now}")
+        if self.match_start_ts is None:
+            return 0.0
+        if self.is_paused:
+            return self.elapsed_seconds
+        effective_now = (
+            self._last_seen_ts
+            if (self._last_seen_ts is not None and now < self._last_seen_ts)
+            else now
+        )
+        return max(
+            0.0,
+            effective_now - self.match_start_ts - self._paused_seconds + self._clock_offset_seconds,
+        )
+
     def reset(self) -> None:
         self.reset_count += 1
         self.match_start_ts = None
@@ -154,7 +172,7 @@ class MatchTracker:
             raw_state.gold is not None
             and 400 <= raw_state.gold <= 550
             and raw_state.lumber is not None
-            and raw_state.lumber <= 50
+            and raw_state.lumber <= 180
             and raw_state.food_used is not None
             and raw_state.food_used <= 6
             and raw_state.food_max is not None
@@ -252,26 +270,34 @@ class MatchTracker:
             now = self._last_seen_ts
 
         # Active match paused: freeze active clock, suppress off-game reset, freeze floating gold.
-        if is_paused and self.match_start_ts is not None:
-            tick_gap = max(0.0, now - self._last_seen_ts) if self._last_seen_ts is not None else 0.0
-            if not self.is_paused:
-                raw_elapsed = max(
+        if is_paused and (self.match_start_ts is not None or raw_state.in_game):
+            if self.match_start_ts is None:
+                self.match_start_ts = now
+                self._last_seen_ts = now
+                self.is_paused = True
+                self._need_lumber_rebaseline = True
+                self._off_game_since = None
+                self.elapsed_seconds = 0.0
+            else:
+                tick_gap = max(0.0, now - self._last_seen_ts) if self._last_seen_ts is not None else 0.0
+                if not self.is_paused:
+                    raw_elapsed = max(
+                        0.0,
+                        now - self.match_start_ts - self._paused_seconds + self._clock_offset_seconds,
+                    )
+                    delta_pause = min(max(float(pause_backdate_seconds), tick_gap), raw_elapsed)
+                    self._paused_seconds += delta_pause
+                else:
+                    self._paused_seconds += tick_gap
+
+                self._last_seen_ts = now
+                self.is_paused = True
+                self._need_lumber_rebaseline = True
+                self._off_game_since = None
+                self.elapsed_seconds = max(
                     0.0,
                     now - self.match_start_ts - self._paused_seconds + self._clock_offset_seconds,
                 )
-                delta_pause = min(max(float(pause_backdate_seconds), tick_gap), raw_elapsed)
-                self._paused_seconds += delta_pause
-            else:
-                self._paused_seconds += tick_gap
-
-            self._last_seen_ts = now
-            self.is_paused = True
-            self._need_lumber_rebaseline = True
-            self._off_game_since = None
-            self.elapsed_seconds = max(
-                0.0,
-                now - self.match_start_ts - self._paused_seconds + self._clock_offset_seconds,
-            )
             return raw_state.model_copy(
                 update={
                     "in_game": raw_state.in_game,

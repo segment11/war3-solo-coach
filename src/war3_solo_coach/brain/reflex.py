@@ -43,6 +43,17 @@ class ReflexEngine:
             raise ValueError(f"until_ts must be finite, got {until_ts}")
         self._muted_rules_until[rule_id] = float(until_ts)
 
+    def rebase_clock(self, delta: float) -> None:
+        """Shift active mute deadlines by `delta` when the match clock is calibrated."""
+        if not math.isfinite(delta):
+            raise ValueError(f"delta must be finite, got {delta}")
+        if not self._muted_rules_until or delta == 0.0:
+            return
+        self._muted_rules_until = {
+            rule_id: until_ts + float(delta)
+            for rule_id, until_ts in self._muted_rules_until.items()
+        }
+
     def _is_muted(self, rule_id: str, now: float) -> bool:
         return now < self._muted_rules_until.get(rule_id, float("-inf"))
 

@@ -121,6 +121,30 @@ class SpeechQueue:
     def clear(self) -> None:
         self._heap.clear()
 
+    def rebase_clock(self, now: float) -> None:
+        """Shift internal monotonic clock and deadlines backward after a clock snap/backdate."""
+        now_f = self._validate_now(now)
+        if now_f < 0.0:
+            raise ValueError(f"now must be >= 0, got {now}")
+        if self._last_now is None or now_f >= self._last_now:
+            return
+
+        delta = now_f - self._last_now
+        self._last_now = now_f
+        self._last_enqueued_by_rule = {
+            rule_id: ts + delta for rule_id, ts in self._last_enqueued_by_rule.items()
+        }
+        if self._heap:
+            self._heap = [
+                (
+                    neg_prio,
+                    seq,
+                    alert.model_copy(update={"created_at": max(0.0, alert.created_at + delta)}),
+                )
+                for neg_prio, seq, alert in self._heap
+            ]
+            heapq.heapify(self._heap)
+
     def reset(self) -> None:
         self._heap.clear()
         self._last_enqueued_by_rule.clear()

@@ -14,12 +14,12 @@ from war3_solo_coach.app import CoachApp
 from war3_solo_coach.capture.base import (
     FrameSource,
     HUDProfile,
-    NormalizedROI,
     load_hud_profile,
 )
 from war3_solo_coach.config import AppConfig, SpeechConfig, load_config
-from war3_solo_coach.perception import HUDParser, PauseDetector, PauseObservation
+from war3_solo_coach.perception import ActivityObservation, HUDParser, PauseDetector, PauseObservation
 from war3_solo_coach.state.models import (
+    ActivityState,
     AlertPriority,
     GameState,
     OpponentPosture,
@@ -30,6 +30,7 @@ from war3_solo_coach.state.playbook import load_playbook
 from war3_solo_coach.state.store import SessionStore
 from war3_solo_coach.state.tracker import MatchTracker
 from war3_solo_coach.voice.hotkeys import HotkeyBridge, normalize_pynput_key
+from war3_solo_coach.voice.queue import SpeechQueue
 from war3_solo_coach.voice.quick_response import QuickResponseController
 from war3_solo_coach.voice.tts import ConsoleTTSBackend, collect_cacheable_phrases
 
@@ -477,10 +478,10 @@ def test_tracker_opening_signature_auto_reset_requires_two_consecutive_frames() 
     tracker.update(GameState(in_game=True, gold=320, lumber=240, food_used=39, food_max=50), now=152.0)
     assert tracker.reset_count == 0
 
-    # 2 consecutive opening-signature frames -> auto-reset and re-anchor at 0.0!
-    tracker.update(GameState(in_game=True, gold=500, lumber=0, food_used=5, food_max=10), now=153.0)
+    # 2 consecutive opening-signature frames (real War3 1v1 melee start: 500g / 150l / 5/10) -> auto-reset!
+    tracker.update(GameState(in_game=True, gold=500, lumber=150, food_used=5, food_max=10), now=153.0)
     assert tracker.reset_count == 0
-    s_new = tracker.update(GameState(in_game=True, gold=490, lumber=10, food_used=5, food_max=10), now=154.0)
+    s_new = tracker.update(GameState(in_game=True, gold=490, lumber=150, food_used=5, food_max=11), now=154.0)
     assert tracker.reset_count == 1
     assert s_new.elapsed_seconds == pytest.approx(0.0)
     assert s_new.opponent_posture == OpponentPosture.UNKNOWN
@@ -488,7 +489,7 @@ def test_tracker_opening_signature_auto_reset_requires_two_consecutive_frames() 
     assert s_new.unspent_food_drops == 0
 
     # Next tick advances smoothly from 0.0
-    s_new2 = tracker.update(GameState(in_game=True, gold=510, lumber=20, food_used=6, food_max=10), now=156.0)
+    s_new2 = tracker.update(GameState(in_game=True, gold=510, lumber=160, food_used=6, food_max=12), now=156.0)
     assert s_new2.elapsed_seconds == pytest.approx(2.0)
     assert tracker.reset_count == 1
 
@@ -782,5 +783,408 @@ async def test_coach_app_opening_signature_reset_closes_old_session_and_starts_n
         assert rows[0]["result"] == "ended"
         assert rows[0]["ended_at"] is not None
         assert rows[1]["id"] == second_sid
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 5. Review regression tests (clock rebase, pause->quit, capture gap, frame-1 pause, PTT, enemy_race)
+# ---------------------------------------------------------------------------
+
+
+async def test_coach_app_delivers_alert_immediately_after_backward_day_night_snap(
+    tmp_path: Path,
+) -> None:
+    # Unit verify SpeechQueue.rebase_clock preserves cooldown & TTL cleanly
+    sq = SpeechQueue(ttl_seconds=4.0)
+    a1 = VoiceAlert(
+        rule_id="r1",
+        priority=AlertPriority.MACRO,
+        text_en="First",
+        text_zh="第一",
+        created_at=250.0,
+        cooldown_seconds=15.0,
+    )
+    assert sq.enqueue(a1, now=250.0) is True
+    assert sq.pop_next(now=255.0) is None  # expired at 255s
+    sq.rebase_clock(240.0)
+    # 5s of 15s cooldown elapsed before snap -> still on cooldown at 240s, expires at 250s
+    a1_early = a1.model_copy(update={"created_at": 240.0})
+    assert sq.enqueue(a1_early, now=240.0) is False
+    a1_ready = a1.model_copy(update={"created_at": 250.0})
+    assert sq.enqueue(a1_ready, now=250.0) is True
+    # Brand-new CRITICAL alert at 240.0 on a fresh queue after snap is immediately delivered
+    sq2 = SpeechQueue(ttl_seconds=4.0)
+    sq2.pop_next(now=255.0)
+    sq2.rebase_clock(240.0)
+    crit = VoiceAlert(
+        rule_id="base_under_attack",
+        priority=AlertPriority.CRITICAL,
+        text_en="Base under attack!",
+        text_zh="主矿遇袭！",
+        created_at=240.0,
+        cooldown_seconds=8.0,
+    )
+    assert sq2.enqueue(crit, now=240.0) is True
+    assert sq2.pop_next(now=240.0) is not None
+
+    # End-to-end CoachApp test: backward 255s -> 240s day/night snap must NOT blackout alerts!
+    cfg = _make_config(tmp_path, race="night_elf", language="en")
+    profile = load_hud_profile(REPO_ROOT / "profiles/classic_16x9.yaml")
+    playbook = load_playbook(REPO_ROOT / "playbooks/night_elf.yaml")
+    tts = ConsoleTTSBackend()
+
+    day_calm = _render_game_frame(
+        profile, gold=250, lumber=100, food_text="18/30", clock_fill=(20, 200, 250)
+    )
+    night_alert = _render_game_frame(
+        profile, gold=250, lumber=100, food_text="38/40", clock_fill=(230, 130, 30)
+    )
+
+    async with CoachApp(
+        cfg,
+        hud_profile=profile,
+        playbook=playbook,
+        store=SessionStore(":memory:"),
+        tts=tts,
+        enable_vlm=False,
+    ) as app:
+        # Advance to t=254s in day phase (advances SpeechQueue._last_now to 254.0)
+        await app.process_frame(day_calm, elapsed_s=0.0, await_tts=True)
+        await app.process_frame(day_calm, elapsed_s=254.0, await_tts=True)
+        # Mute a rule at 254s for 90s (until 344s); after -14s rebase it should expire at 330s
+        app.reflex.mute_rule("idle_worker", until_ts=344.0)
+
+        # 1st night frame at 254.5s (streak=1), 2nd night frame at 255.0s -> snaps 255.0 -> 240.0!
+        await app.process_frame(night_alert, elapsed_s=254.5, await_tts=True)
+        emitted = await app.process_frame(night_alert, elapsed_s=255.0, await_tts=True)
+
+        assert app.tracker.elapsed_seconds == pytest.approx(240.0)
+        assert app.reflex.muted_rules_until["idle_worker"] == pytest.approx(329.5)
+        assert any(a.rule_id == "supply_guard" for a in emitted)
+        assert any("Moon Well" in text for text, _ in tts.spoken)
+
+
+async def test_manual_pause_then_quit_to_menu_releases_pause_and_triggers_off_game_reset(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_config(tmp_path, race="night_elf", language="en")
+    profile = load_hud_profile(REPO_ROOT / "profiles/classic_16x9.yaml")
+    playbook = load_playbook(REPO_ROOT / "playbooks/night_elf.yaml")
+    db_path = tmp_path / "pause_quit.db"
+    store = SessionStore(db_path)
+
+    in_game_frame = _render_game_frame(profile, gold=300, lumber=150, food_text="20/30")
+    menu_frame = np.full((1080, 1920, 3), (12, 14, 16), dtype=np.uint8)
+
+    async with CoachApp(
+        cfg,
+        hud_profile=profile,
+        playbook=playbook,
+        store=store,
+        tts=ConsoleTTSBackend(),
+        pause_detector=PauseDetector(off_game_pause_grace_seconds=5.0),
+        enable_vlm=False,
+    ) as app:
+        await app.process_frame(in_game_frame, elapsed_s=0.0, await_tts=True)
+        await app.process_frame(in_game_frame, elapsed_s=30.0, await_tts=True)
+        app.tracker.set_enemy_race("human")
+        sid = app.session_id
+        assert sid is not None
+
+        # Player manually pauses, then quits to main menu (in_game=False)
+        app.enqueue_pause_toggle()
+        await app.process_frame(in_game_frame, elapsed_s=31.0, await_tts=True)
+        assert app.tracker.is_paused is True
+
+        # Feed menu frames so StateSmoother flips in_game -> False, then pass 5s grace + 10s off-game reset
+        await app.process_frame(menu_frame, elapsed_s=32.0, await_tts=True)
+        await app.process_frame(menu_frame, elapsed_s=33.0, await_tts=True)
+        assert app.tracker.is_paused is True  # still inside 5s grace window (0s elapsed off-game)
+
+        # Past 5s grace (33 + 5 = 38) -> pause releases; past +10s off_game_reset (48) -> match resets!
+        await app.process_frame(menu_frame, elapsed_s=38.0, await_tts=True)
+        assert app.tracker.is_paused is False
+        assert app.tracker.match_start_ts is not None
+
+        await app.process_frame(menu_frame, elapsed_s=48.0, await_tts=True)
+        assert app.tracker.match_start_ts is None
+        assert app.tracker.reset_count == 1
+        assert app.session_id is None
+
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute("SELECT result, enemy_race, ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()
+        assert row is not None
+        assert row["result"] == "ended"
+        assert row["enemy_race"] == "human"
+        assert row["ended_at"] is not None
+    finally:
+        conn.close()
+
+
+async def test_run_live_capture_gap_clears_pause_detector_baseline_without_false_pause_or_backdate(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_config(tmp_path, race="night_elf", language="en")
+    profile = load_hud_profile(REPO_ROOT / "profiles/classic_16x9.yaml")
+    playbook = load_playbook(REPO_ROOT / "playbooks/night_elf.yaml")
+
+    frame_a = _render_game_frame(profile, gold=300, lumber=150, food_text="20/30", viewport_fill=(25, 35, 25))
+    frame_b = _render_game_frame(profile, gold=310, lumber=150, food_text="20/30", viewport_fill=(95, 95, 95))
+    # Frame 0: frame_a (t=100)
+    # Frame 1: frame_b (t=106 -> motion sets has_seen_activity=True, elapsed=6.0 >= 5.0)
+    # Frame 2: frame_b (t=107 -> identical frame starts _frozen_since=107.0)
+    # Frame 3: None    (t=107.5 -> 30s minimize gap! must clear PauseDetector baseline & _frozen_since)
+    # Frame 4: frame_b (t=137.5 -> restore same scene; must NOT falsely pause or backdate by 30s!)
+    source = _ListFrameSource([frame_a, frame_b, frame_b, None, frame_b])
+
+    now_val = [100.0]
+    step = [0]
+
+    def fake_clock() -> float:
+        return now_val[0]
+
+    async def fake_sleep(_delay: float) -> None:
+        step[0] += 1
+        if step[0] == 1:
+            now_val[0] += 6.0
+        elif step[0] == 2:
+            now_val[0] += 1.0
+        elif step[0] == 3:
+            now_val[0] += 0.5
+        elif step[0] == 4:
+            now_val[0] += 30.0
+
+    app = CoachApp(
+        cfg,
+        frame_source=source,
+        hud_profile=profile,
+        playbook=playbook,
+        store=SessionStore(":memory:"),
+        tts=ConsoleTTSBackend(),
+        enable_vlm=False,
+        clock=fake_clock,
+        sleep=fake_sleep,
+    )
+
+    await app.run_live(max_iterations=5, idle_poll_hz=0.5)
+
+    assert app.pause_detector.has_seen_activity is True
+    assert app.tracker.is_paused is False
+    assert app.tracker.elapsed_seconds == pytest.approx(37.5)
+
+
+async def test_frame_one_manual_pause_in_tracker_and_coach_app(tmp_path: Path) -> None:
+    # Direct MatchTracker check
+    tracker = MatchTracker(player_race="night_elf")
+    s0 = tracker.update(GameState(in_game=True, gold=500, lumber=150), now=100.0, is_paused=True)
+    assert s0.is_paused is True
+    assert s0.elapsed_seconds == pytest.approx(0.0)
+    assert tracker.match_start_ts == pytest.approx(100.0)
+    assert tracker.preview_elapsed(120.0) == pytest.approx(0.0)
+
+    s1 = tracker.update(GameState(in_game=True, gold=500, lumber=150), now=120.0, is_paused=True)
+    assert s1.is_paused is True
+    assert s1.elapsed_seconds == pytest.approx(0.0)
+
+    s2 = tracker.update(GameState(in_game=True, gold=500, lumber=150), now=121.0, is_paused=False)
+    assert s2.is_paused is False
+    assert s2.elapsed_seconds == pytest.approx(0.0)
+
+    s3 = tracker.update(GameState(in_game=True, gold=510, lumber=150), now=123.0, is_paused=False)
+    assert s3.elapsed_seconds == pytest.approx(2.0)
+
+    # CoachApp live-clock check on frame 1
+    cfg = _make_config(tmp_path, race="night_elf", language="en")
+    profile = load_hud_profile(REPO_ROOT / "profiles/classic_16x9.yaml")
+    playbook = load_playbook(REPO_ROOT / "playbooks/night_elf.yaml")
+    frame = _render_game_frame(profile, gold=500, lumber=150, food_text="38/40")
+    wall = [200.0]
+
+    async with CoachApp(
+        cfg,
+        hud_profile=profile,
+        playbook=playbook,
+        store=SessionStore(":memory:"),
+        tts=ConsoleTTSBackend(),
+        enable_vlm=False,
+        clock=lambda: wall[0],
+    ) as app:
+        app.enqueue_pause_toggle()
+        emitted = await app.process_frame(frame, await_tts=True)
+        assert emitted == []
+        assert app.tracker.is_paused is True
+        assert app.tracker.elapsed_seconds == pytest.approx(0.0)
+
+        wall[0] = 225.0
+        await app.process_frame(frame, await_tts=True)
+        assert app.tracker.is_paused is True
+        assert app.tracker.elapsed_seconds == pytest.approx(0.0)
+
+
+async def test_coach_app_ptt_and_f9_work_while_paused(tmp_path: Path) -> None:
+    cfg = _make_config(tmp_path, race="night_elf", language="en")
+    profile = load_hud_profile(REPO_ROOT / "profiles/classic_16x9.yaml")
+    playbook = load_playbook(REPO_ROOT / "playbooks/night_elf.yaml")
+    tts = ConsoleTTSBackend()
+
+    class _FakeMic:
+        def start(self) -> bool:
+            return True
+
+        def stop(self) -> bytes | None:
+            return b"RIFF_PAUSED_WAV"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeSTT:
+        async def transcribe(self, wav_bytes: bytes, *, language: str | None = None) -> str | None:
+            del wav_bytes, language
+            return "What should I build next?"
+
+        async def aclose(self) -> None:
+            return None
+
+    class _AnsweringStrategist(_CountingStrategist):
+        async def advise(
+            self,
+            state: GameState,
+            frame_bgr: np.ndarray | None = None,
+            *,
+            trigger_reason: str = "periodic",
+            user_question: str | None = None,
+            recent_weaknesses: dict[str, int] | None = None,
+            now: float = 0.0,
+        ) -> VoiceAlert | None:
+            await super().advise(
+                state,
+                frame_bgr,
+                trigger_reason=trigger_reason,
+                user_question=user_question,
+                recent_weaknesses=recent_weaknesses,
+                now=now,
+            )
+            return VoiceAlert(
+                rule_id="vlm:ptt",
+                priority=AlertPriority.PTT_ANSWER,
+                text_en="Add Lore and Bears.",
+                text_zh="补知识古树出熊。",
+                created_at=now,
+                cooldown_seconds=0.0,
+            )
+
+    strategist = _AnsweringStrategist()
+    frame = _render_game_frame(profile, gold=300, lumber=150, food_text="20/30")
+
+    async with CoachApp(
+        cfg,
+        hud_profile=profile,
+        playbook=playbook,
+        store=SessionStore(":memory:"),
+        tts=tts,
+        stt=_FakeSTT(),  # type: ignore[arg-type]
+        mic_recorder=_FakeMic(),  # type: ignore[arg-type]
+        strategist=strategist,  # type: ignore[arg-type]
+        enable_vlm=True,
+    ) as app:
+        await app.process_frame(frame, elapsed_s=0.0, await_tts=True)
+        await app.process_frame(frame, elapsed_s=40.0, await_tts=True)
+
+        # Pause match
+        app.enqueue_pause_toggle()
+        await app.process_frame(frame, elapsed_s=41.0, await_tts=True)
+        assert app.tracker.is_paused is True
+
+        # PTT still works while paused
+        app.enqueue_ptt_start()
+        app.enqueue_ptt_stop()
+        await app.process_frame(frame, elapsed_s=55.0, await_tts=True)
+        await app._drain_background_tasks(drain_speech=True)
+        assert len(strategist.calls) == 1
+        assert strategist.calls[0]["trigger_reason"] == "ptt"
+        assert ("Add Lore and Bears.", "en") in tts.spoken
+
+        # F9 manual reset still works while paused
+        app.enqueue_reset()
+        await app.process_frame(frame, elapsed_s=60.0, await_tts=True)
+        assert app.tracker.is_paused is False
+        assert app.tracker.match_start_ts is None
+        assert ("Match reset.", "en") in tts.spoken
+
+
+async def test_opening_signature_500g_150l_preserves_enemy_race_and_suppresses_rollover_auto_scout(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_config(tmp_path, race="night_elf", language="en")
+    profile = load_hud_profile(REPO_ROOT / "profiles/classic_16x9.yaml")
+    playbook = load_playbook(REPO_ROOT / "playbooks/night_elf.yaml")
+    db_path = tmp_path / "opening_500_150.db"
+    store = SessionStore(db_path)
+    strategist = _CountingStrategist()
+
+    mid_frame = _render_game_frame(profile, gold=250, lumber=220, food_text="36/50")
+    melee_opening_frame = _render_game_frame(profile, gold=500, lumber=150, food_text="5/10")
+
+    async with CoachApp(
+        cfg,
+        hud_profile=profile,
+        playbook=playbook,
+        store=store,
+        tts=ConsoleTTSBackend(),
+        strategist=strategist,  # type: ignore[arg-type]
+        enable_vlm=True,
+    ) as app:
+        await app.process_frame(mid_frame, elapsed_s=0.0, await_tts=True)
+        await app.process_frame(mid_frame, elapsed_s=150.0, await_tts=True)
+        app.tracker.set_enemy_race("undead")
+        first_sid = app.session_id
+        assert first_sid is not None
+
+        # Drain any periodic VLM call triggered at 150s before testing the rollover frame
+        await app._drain_background_tasks(drain_speech=False)
+        calls_before_rollover = len(strategist.calls)
+
+        # Force stale activity_classifier.classify() to request auto_scout on the rollover frame
+        app.activity_classifier.classify = lambda *_a, **_kw: ActivityObservation(  # type: ignore[method-assign]
+            activity=ActivityState.SCOUTING,
+            motion_score=0.0,
+            viewport_enemy_spotted=True,
+            should_auto_scout=True,
+        )
+
+        # Feed real War3 500g / 150l opening frames (3 frames -> 2 smoothed opening frames -> rollover)
+        await app.process_frame(melee_opening_frame, elapsed_s=151.0, await_tts=True)
+        await app._drain_background_tasks(drain_speech=False)
+        calls_before_final_rollover = len(strategist.calls)
+
+        await app.process_frame(melee_opening_frame, elapsed_s=152.0, await_tts=True)
+        await app._drain_background_tasks(drain_speech=False)
+        calls_before_trigger_frame = len(strategist.calls)
+
+        # Frame 3 triggers auto_reset: must suppress stale auto_scout on this exact rollover frame!
+        await app.process_frame(melee_opening_frame, elapsed_s=153.0, await_tts=True)
+        await app._drain_background_tasks(drain_speech=False)
+
+        assert len(strategist.calls) == calls_before_trigger_frame
+        assert calls_before_rollover >= 0 and calls_before_final_rollover >= 0
+        assert app.tracker.reset_count == 1
+        assert app.tracker.elapsed_seconds == pytest.approx(0.0)
+        assert app.session_id is not None
+        assert app.session_id != first_sid
+
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT result, enemy_race, ended_at FROM sessions WHERE id = ?",
+            (first_sid,),
+        ).fetchone()
+        assert row is not None
+        assert row["result"] == "ended"
+        assert row["enemy_race"] == "undead"
+        assert row["ended_at"] is not None
     finally:
         conn.close()

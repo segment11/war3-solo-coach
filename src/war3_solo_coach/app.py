@@ -406,7 +406,12 @@ class CoachApp:
             self._last_session_id = self._session_id
         return self._session_id
 
-    def _finish_active_session(self, result: str = "completed") -> None:
+    def _finish_active_session(
+        self,
+        result: str = "completed",
+        *,
+        enemy_race: str | None = None,
+    ) -> None:
         if self._session_id is None:
             return
         sid = self._session_id
@@ -414,11 +419,12 @@ class CoachApp:
         notes = ""
         if self.strategist is not None and self.strategist.memory_notes:
             notes = "; ".join(self.strategist.memory_notes)
+        resolved_enemy_race = enemy_race if enemy_race is not None else self.tracker.enemy_race
         try:
             self.store.finish_session(
                 sid,
                 result=result,
-                enemy_race=self.tracker.enemy_race,
+                enemy_race=resolved_enemy_race,
                 notes=notes,
             )
         except Exception as exc:
@@ -472,6 +478,8 @@ class CoachApp:
         )
 
     def _current_match_elapsed(self, fallback: float = 0.0) -> float:
+        if self.tracker.match_start_ts is not None:
+            return max(0.0, self._last_match_elapsed)
         return max(self._last_match_elapsed, float(fallback), 0.0)
 
     @staticmethod
@@ -960,16 +968,8 @@ class CoachApp:
             if "viewport" in self.hud_profile.rois
             else frame
         )
-        if self.tracker.is_paused:
-            elapsed_hint = self.tracker.elapsed_seconds
-        elif self.tracker.match_start_ts is not None:
-            elapsed_hint = max(
-                0.0,
-                wall_now
-                - self.tracker.match_start_ts
-                - self.tracker._paused_seconds
-                + self.tracker._clock_offset_seconds,
-            )
+        if self.tracker.match_start_ts is not None:
+            elapsed_hint = self.tracker.preview_elapsed(wall_now)
         elif elapsed_s is not None:
             elapsed_hint = max(0.0, float(elapsed_s))
         else:
@@ -1018,7 +1018,7 @@ class CoachApp:
             viewport_crop,
             minimap_crop,
             now=wall_now,
-            in_game=smoothed_state.in_game,
+            in_game=raw_state.in_game,
             elapsed_seconds=elapsed_hint,
             gold=raw_state.gold,
             lumber=raw_state.lumber,
@@ -1026,6 +1026,8 @@ class CoachApp:
         )
 
         prev_reset_count = self.tracker.reset_count
+        prev_enemy_race = self.tracker.enemy_race
+        prev_match_elapsed = self._last_match_elapsed
         state = self.tracker.update(
             smoothed_state,
             now=wall_now,
@@ -1040,8 +1042,9 @@ class CoachApp:
         self._last_state = state
 
         # Match lifecycle transitions & SQLite session management
-        if self.tracker.reset_count != prev_reset_count:
-            self._finish_active_session(result="ended")
+        auto_reset = self.tracker.reset_count != prev_reset_count
+        if auto_reset:
+            self._finish_active_session(result="ended", enemy_race=prev_enemy_race)
             self._reset_match_state()
 
         if self._session_id is None and state.in_game:
@@ -1052,6 +1055,16 @@ class CoachApp:
             if state.in_game
             else (max(0.0, float(elapsed_s)) if elapsed_s is not None else self.tracker.elapsed_seconds)
         )
+        # Rebase SpeechQueue, ReflexEngine mute timers, and periodic VLM watermark if the match
+        # clock stepped backward (day/night anti-drift snap or visual freeze backdate) so alerts
+        # are never blacked out by a stale monotonic SpeechQueue watermark.
+        if not auto_reset and now_s < prev_match_elapsed:
+            clock_delta = now_s - prev_match_elapsed
+            self.speech_queue.rebase_clock(now_s)
+            self.reflex.rebase_clock(clock_delta)
+            if self._last_vlm_s is not None:
+                self._last_vlm_s = max(0.0, self._last_vlm_s + clock_delta)
+
         self._last_match_elapsed = now_s
 
         # 2. Persist newly cleared creep camps and status transitions
@@ -1082,7 +1095,7 @@ class CoachApp:
             self._pending_vlm_alerts.clear()
 
         # 3. Drain queued hotkey / Quick-Response / PTT / Reset events
-        state, did_reset = self._handle_hotkey_events(
+        state, manual_reset = self._handle_hotkey_events(
             state,
             frame,
             now_s=now_s,
@@ -1090,7 +1103,8 @@ class CoachApp:
             emitted_alerts=emitted_alerts,
             pre_drained=deferred_hotkeys,
         )
-        if did_reset:
+        did_reset = auto_reset or manual_reset
+        if manual_reset:
             now_s = 0.0
             self._last_match_elapsed = 0.0
         self._last_state = state
@@ -1283,6 +1297,7 @@ class CoachApp:
 
                 if frame is None:
                     self.tracker.notify_capture_gap()
+                    self.pause_detector.notify_capture_gap()
                     self._drain_idle_hotkey_events(wall_now=tick_start)
                     if max_iterations is not None and iterations >= max_iterations:
                         break

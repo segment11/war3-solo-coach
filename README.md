@@ -181,7 +181,7 @@ war3-solo-coach/
 │   ├── app.py                   # Async CoachApp orchestrator
 │   ├── cli.py                   # CLI (run, replay, calibrate, cache-voices, analyze-replays)
 │   ├── capture/                 # Windows DPI-aware screen capture + offline replay sources
-│   ├── perception/              # Tier 1 CV (digits, HUD, minimap, activity, smoother)
+│   ├── perception/              # Tier 1 CV (digits, HUD, minimap, activity, pause, smoother)
 │   ├── state/                   # Models, SQLite WAL session store, MatchTracker, playbooks
 │   ├── brain/                   # Tier 1 ReflexEngine + Tier 2 VLM StrategistClient
 │   ├── voice/                   # Quick-Response, priority SpeechQueue, TTS, PTT/STT, hotkeys

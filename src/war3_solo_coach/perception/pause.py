@@ -31,12 +31,14 @@ class PauseDetector:
         freeze_diff_threshold: float = 1.5,
         resume_diff_threshold: float = 3.0,
         min_elapsed_for_visual_pause: float = 5.0,
+        off_game_pause_grace_seconds: float = 5.0,
     ) -> None:
         for name, val in (
             ("freeze_confirm_seconds", freeze_confirm_seconds),
             ("freeze_diff_threshold", freeze_diff_threshold),
             ("resume_diff_threshold", resume_diff_threshold),
             ("min_elapsed_for_visual_pause", min_elapsed_for_visual_pause),
+            ("off_game_pause_grace_seconds", off_game_pause_grace_seconds),
         ):
             if not math.isfinite(val) or val < 0.0:
                 raise ValueError(f"{name} must be finite and non-negative, got {val}")
@@ -45,6 +47,7 @@ class PauseDetector:
         self.freeze_diff_threshold: float = float(freeze_diff_threshold)
         self.resume_diff_threshold: float = float(resume_diff_threshold)
         self.min_elapsed_for_visual_pause: float = float(min_elapsed_for_visual_pause)
+        self.off_game_pause_grace_seconds: float = float(off_game_pause_grace_seconds)
 
         self.has_seen_activity: bool = False
         self._is_paused: bool = False
@@ -52,6 +55,7 @@ class PauseDetector:
         self._just_toggled_pause: bool = False
         self._just_toggled_resume: bool = False
         self._frozen_since: float | None = None
+        self._off_game_since: float | None = None
         self._prev_vp: np.ndarray | None = None
         self._prev_mm: np.ndarray | None = None
         self._prev_resources: tuple[int | None, int | None, int | None] | None = None
@@ -60,6 +64,14 @@ class PauseDetector:
     def is_paused(self) -> bool:
         return self._is_paused
 
+    def notify_capture_gap(self) -> None:
+        """Clear diff baseline and pending freeze timer across capture outages (e.g. minimize)."""
+        self._frozen_since = None
+        self._off_game_since = None
+        self._prev_vp = None
+        self._prev_mm = None
+        self._prev_resources = None
+
     def reset(self) -> None:
         self.has_seen_activity = False
         self._is_paused = False
@@ -67,6 +79,7 @@ class PauseDetector:
         self._just_toggled_pause = False
         self._just_toggled_resume = False
         self._frozen_since = None
+        self._off_game_since = None
         self._prev_vp = None
         self._prev_mm = None
         self._prev_resources = None
@@ -78,6 +91,7 @@ class PauseDetector:
         self._just_toggled_pause = self._is_paused
         self._just_toggled_resume = not self._is_paused
         self._frozen_since = None
+        self._off_game_since = None
         self._prev_vp = None
         self._prev_mm = None
         self._prev_resources = None
@@ -159,6 +173,7 @@ class PauseDetector:
 
             if self._just_toggled_pause:
                 self._just_toggled_pause = False
+                self._off_game_since = now
                 return PauseObservation(
                     is_paused=True,
                     just_paused=True,
@@ -167,16 +182,29 @@ class PauseDetector:
                 )
             if self._just_toggled_resume:
                 self._just_toggled_resume = False
+                self._off_game_since = None
                 return PauseObservation(
                     is_paused=False,
                     just_resumed=True,
                     backdate_seconds=0.0,
                     reason="manual_key",
                 )
-            if self._manual_paused:
-                return PauseObservation(is_paused=True, reason="manual_key")
-            self._is_paused = False
+            if self._is_paused:
+                if self._off_game_since is None:
+                    self._off_game_since = now
+                if max(0.0, now - self._off_game_since) >= self.off_game_pause_grace_seconds:
+                    self._manual_paused = False
+                    self._is_paused = False
+                    self._off_game_since = None
+                    return PauseObservation(is_paused=False, reason="off_game_timeout")
+                return PauseObservation(
+                    is_paused=True,
+                    reason="manual_key" if self._manual_paused else "visual_freeze",
+                )
+            self._off_game_since = None
             return PauseObservation(is_paused=False, reason="off_game")
+
+        self._off_game_since = None
 
         if self._just_toggled_pause:
             self._just_toggled_pause = False
